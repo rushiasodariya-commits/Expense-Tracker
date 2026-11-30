@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Shared Expense Tracker isolation check</title>
+</head>
+<body>
+  <main>
+    <h1>Two-account isolation check</h1>
+    <p id="instructions">Sign in with two different approved Google test accounts. The check saves synthetic test expenses and a generated receipt.</p>
+    <button id="first" disabled>Sign in as test account A</button>
+    <p id="first-status"></p>
+    <button id="second" disabled>Sign in as test account B</button>
+    <p id="second-status"></p>
+    <button id="copy-enrollment" hidden>Copy enrollment SQL</button>
+    <button id="run" disabled>Verify isolation</button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <ul id="results"></ul>
+  </main>
+  <script type="module" src="./verify.mjs"></script>
+</body>
+</html>

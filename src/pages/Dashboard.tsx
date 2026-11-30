@@ -1,0 +1,147 @@
+import { ArrowDownLeft, ArrowUpRight, Eye, EyeOff, Settings } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useAccounts, useBudgets, useCategories } from '../lib/hooks/queries';
+import { useAccountBalance, useBudgetMetrics, useMonthlyCashflow, useTotalLiquid } from '../lib/hooks/useMetrics';
+import { useUIStore } from '../stores/useUIStore';
+import { homeWidgets, useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
+import { formatCurrency } from '../lib/utils';
+import { budgetStatus, ledgerTimezone } from '../lib/ledger';
+import { CategoryIcon, PostingRow } from '../components/PhaseUI';
+import { rankCategories } from '../lib/quickCategories';
+import { useFriends, useRecentGroups } from '../lib/hooks/useLedger';
+import SyncStatusBadge from '../components/core/SyncStatusBadge';
+import { lazy, Suspense, useState } from 'react';
+import TransactionDetail from '../components/TransactionDetail';
+import type { LogicalPosting } from '../lib/transactions';
+
+const FinancialInsights = lazy(() => import('../components/FinancialInsights'));
+const SavingsWidget = lazy(() => import('../components/SavingsWidget'));
+
+function BudgetCard({ id, title }: { id: string | null; title: string }) {
+  const metrics = useBudgetMetrics(id);
+  const { masked } = useOwnerPreferences();
+  const currency = useUIStore(state => state.currency);
+  const { target, spent, safeToSpend } = metrics.data ?? { target: 0, spent: 0, safeToSpend: 0 };
+  const { percent, fill, tone } = budgetStatus(spent, target);
+  return (
+    <Link to="/accounts?panel=budgets" className="phase-card phase-budget">
+      <div className="phase-between"><h2>{title}</h2>
+        {!masked && percent !== null && <span className="phase-muted">{Number(percent.toFixed(1))}% used</span>}
+      </div>
+      {!id ? <p className="phase-muted">Set a monthly budget</p> : metrics.isPending ? <p className="phase-muted">Loading budget…</p>
+        : metrics.isError ? <p className="phase-muted">Could not load budget</p> : <>
+          <p className={`phase-money phase-budget-amount ${tone === 'over' && !masked ? 'phase-negative' : ''}`}>
+            {formatCurrency(masked ? 0 : Math.abs(safeToSpend), currency, true)} <span className="phase-muted">{!masked && safeToSpend < 0 ? 'over budget' : 'remaining'}</span>
+          </p>
+          {!masked && <>
+            <div className={`phase-progress ${tone}`} role="meter" aria-label="Budget used" aria-valuenow={fill} aria-valuemin={0} aria-valuemax={100}><span style={{ width: fill + '%' }} /></div>
+            <p className="phase-muted">{formatCurrency(spent, currency, true)} spent of {formatCurrency(target, currency, true)}{target <= 0 ? ' · Set a positive target' : tone === 'over' ? ' · Limit reached' : ''}</p>
+          </>}
+        </>}
+    </Link>
+  );
+}
+
+function AccountLine({ id, name }: { id: string; name: string }) {
+  const currency = useUIStore(state => state.currency);
+  const balance = useAccountBalance(id);
+  return <div className="phase-between phase-list-line"><span>{name}</span><span className="phase-money">{balance.data == null ? '—' : formatCurrency(balance.data, currency)}</span></div>;
+}
+
+export default function Dashboard() {
+  const accounts = useAccounts();
+  const budgets = useBudgets();
+  const categories = useCategories();
+  const recent = useRecentGroups();
+  const balance = useTotalLiquid();
+  const month = useMonthlyCashflow();
+  const friends = useFriends();
+  const preferences = useOwnerPreferences();
+  const { masked } = preferences;
+  const widgets = homeWidgets(preferences);
+  const update = useOwnerStore(state => state.update);
+  const { currency, openQuickEntry } = useUIStore();
+  const [detail, setDetail] = useState<LogicalPosting | null>(null);
+  const now = new Date();
+  const amount = (value: number | undefined, compact = true) => value === undefined ? '—' : formatCurrency(value, currency, compact);
+  const primary = budgets.data?.find(budget => budget.is_primary === 1);
+  const quickCategories = rankCategories(categories.data ?? [], preferences.pinnedCategories, recent.data?.categories ?? []).slice(0, 4);
+
+  return (
+    <div className="phase-page phase-home">
+      <header className="phase-header">
+        <div className="phase-grow">
+          <div className="flex items-center gap-2">
+            <p className="phase-muted">{now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, weekday: 'long', day: 'numeric', month: 'long' }).replace(/^(\S+) /, '$1, ')}</p>
+            <SyncStatusBadge showIcon compact />
+          </div>
+          <h1>Expense Tracker</h1>
+        </div>
+        <button type="button" className="phase-icon-button" aria-label={masked ? 'Show amounts' : 'Hide amounts'} aria-pressed={masked} onClick={() => update({ masked: !masked })}>
+          {masked ? <EyeOff size={21} aria-hidden="true" /> : <Eye size={21} aria-hidden="true" />}
+        </button>
+        <Link className="phase-icon-button" to="/accounts" aria-label="Settings"><Settings size={21} aria-hidden="true" /></Link>
+      </header>
+      <div className="phase-dashboard-grid">
+        <div>
+          <Link className="phase-card phase-hero" to="/accounts?panel=balances">
+            <p className="phase-muted">Total available balance</p>
+            <p className="phase-money phase-total">{amount(balance.data, false)}</p>
+            <hr />
+            <div className="phase-two">
+              <div><p className="phase-muted">Monthly income</p><p className="phase-money phase-positive">{amount(month.data?.income)}</p></div>
+              <div><p className="phase-muted">Monthly expenses</p><p className="phase-money phase-negative">{amount(month.data?.expense)}</p></div>
+            </div>
+            {(balance.isError || month.isError) && <p className="phase-muted">Could not load totals</p>}
+          </Link>
+          <BudgetCard id={primary?.id ?? null} title={now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, month: 'long' }) + ' budget'} />
+          <section className="phase-two phase-friend-cards" aria-label="Friends balances">
+            {[true, false].map(receivable => {
+              const people = friends.data?.filter(friend => receivable ? friend.outstanding > 0 : friend.outstanding < 0);
+              const Icon = receivable ? ArrowDownLeft : ArrowUpRight;
+              const tone = receivable ? 'phase-positive' : 'phase-negative';
+              return <Link key={String(receivable)} to={`/friends?side=${receivable ? 'receivable' : 'payable'}`} className="phase-card">
+                <div className="phase-friend-label phase-muted"><Icon size={15} className={tone} aria-hidden="true" />{receivable ? 'Friends owe you' : 'You owe friends'}</div>
+                <p className={`phase-money ${tone}`}>{amount(people?.reduce((sum, friend) => sum + Math.abs(friend.outstanding), 0))}</p>
+                <p className="phase-muted">{people ? `${people.length} ${people.length === 1 ? 'friend' : 'friends'}` : friends.isError ? 'Could not load' : 'Loading…'}</p>
+              </Link>;
+            })}
+          </section>
+        </div>
+        <div>
+          <section className="phase-section phase-quick-section">
+            <h2>Quick expense</h2>
+            {quickCategories.length ? <div className="phase-four">{quickCategories.map(category =>
+              <button key={category.id} type="button" className="phase-tile" onClick={() => openQuickEntry({ categoryId: category.id })}>
+                <CategoryIcon name={category.name} icon={category.icon} id={category.id} /><span>{category.name}</span>
+              </button>)}</div>
+              : <p className="phase-muted">{categories.isPending ? 'Loading categories…' : <Link className="phase-link" to="/accounts">Manage categories in Accounts</Link>}</p>}
+            {!!preferences.favorites.length && <div className="phase-favorite-row">{preferences.favorites.slice(0, 4).map(favorite =>
+              <button key={favorite.id} className="phase-chip" type="button" onClick={() => openQuickEntry({ ...favorite, id: crypto.randomUUID() })}>{favorite.label}</button>)}</div>}
+          </section>
+          <section className="phase-section phase-recent">
+            <div className="phase-between"><h2>Recent transactions</h2><Link className="phase-link" to="/history">View all</Link></div>
+            {recent.isPending ? <p className="phase-muted">Loading transactions…</p> : recent.isError ? <p className="phase-muted">Could not load transactions. <button className="phase-link" onClick={() => void recent.refetch()}>Retry</button></p>
+              : recent.data.groups.length === 0 ? <p className="phase-muted">No transactions yet</p>
+              : recent.data.groups.slice(0, 3).map(group => <PostingRow key={group.id} group={group} currency={currency} onOpen={() => setDetail(group)} />)}
+          </section>
+        </div>
+      </div>
+      <div className="phase-dashboard-footer">
+        {widgets.order.filter(widget => !widgets.hidden.includes(widget)).map(widget => widget === 'Monthly insights' || widget === 'Upcoming subscriptions'
+          ? <Suspense key={widget} fallback={<p role="status" className="phase-card">Loading {widget.toLowerCase()}…</p>}><FinancialInsights compact subscriptionsOnly={widget === 'Upcoming subscriptions'} /></Suspense>
+          : widget === 'Savings goals' ? <Suspense key={widget} fallback={<p role="status">Loading savings goals…</p>}><SavingsWidget /></Suspense>
+          : widget === 'Account breakdown' && accounts.data?.length
+          ? <details className="phase-card" key={widget}><summary>Account breakdown</summary>
+              {accounts.data.map(account => <AccountLine key={account.id} id={account.id} name={account.name ?? 'Account'} />)}
+              <p className="phase-muted">Hidden accounts are excluded from available balance and included in spending insights.</p>
+            </details>
+          : widget === 'Secondary budgets' && budgets.data?.some(budget => budget.id !== primary?.id)
+            ? <details className="phase-card" key={widget}><summary>Secondary budgets</summary>
+                {budgets.data.filter(budget => budget.id !== primary?.id).map(budget => <BudgetCard key={budget.id} id={budget.id} title={budget.name ?? 'Budget'} />)}
+              </details> : null)}
+      </div>
+      {detail && <TransactionDetail group={detail} onClose={() => setDetail(null)} />}
+    </div>
+  );
+}

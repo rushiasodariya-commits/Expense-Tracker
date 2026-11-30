@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '../.multiuser-browser-qa/node_modules/playwright-core/index.mjs';
+
+const root = new URL('../.inplace-app/', import.meta.url);
+const fixtures = new URL('../.inplace-csp-qa/', import.meta.url);
+const [headers, hud, oldWorker, model] = await Promise.all([
+  readFile(new URL('_headers', root), 'utf8'),
+  readFile(new URL('netlify-hud.js', fixtures)),
+  readFile(new URL('previous-sw.js', fixtures)),
+  readFile(new URL('eng.traineddata.gz', fixtures)),
+]);
+const policy = /^\s*Content-Security-Policy: (.+)$/m.exec(headers)?.[1].trim();
+assert.ok(policy);
+const connectSources = /connect-src 'self' ([^;]+)/.exec(policy)[1].split(' ');
+const [supabase, powerSync, , ocrModel] = connectSources;
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+let enforce = false;
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, 'http://localhost').pathname;
+  const file = path === '/' ? '/index.html' : path;
+  try {
+    const type = mime[extname(file)] ?? 'application/octet-stream';
+    assert.match(file, /^\/(?:assets\/)?[a-z0-9_.-]+$/i);
+    let body = !enforce && file === '/sw.js' ? oldWorker
+      : file === '/netlify-hud.js' ? hud : await readFile(new URL('.' + file, root));
+    if (file === '/index.html') {
+      const badge = '<script async src="/netlify-hud.js" data-nf-variant="public" data-netlify-site-id="c2e89f4d-7a8b-4573-b362-c984f5702e8d" data-app-host="app.netlify.com" data-account-tier="free"></script>';
+      body = body.toString().replace('</body>', badge + '</body>');
+    }
+    response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache',
+      ...(enforce && { 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' }) }).end(body);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const owner = '0c570e1d-9b51-4934-b095-a21302ee1b7b';
+const expires = Math.floor(Date.now() / 1000) + 3600;
+const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+const token = `${encode({ alg: 'HS256' })}.${encode({ sub: owner, exp: expires })}.fixture`;
+const session = { access_token: token, refresh_token: 'local-fixture', expires_at: expires, expires_in: 3600, token_type: 'bearer',
+  user: { id: owner, email: 'fixture@example.invalid', user_metadata: {}, app_metadata: {} } };
+const authKey = `sb-${new URL(supabase).hostname.split('.')[0]}-auth-token`;
+const checkpoint = { checkpoint: { last_op_id: '5', buckets: [], streams: [] } };
+const syncComplete = { checkpoint_complete: { last_op_id: '5' } };
+const requests = { oauth: 0, exchange: 0, gate: 0, stream: 0, uploads: 0, model: 0 };
+const accountName = 'Synthetic CSP offline account';
+const unexpected = [];
+const errors = [];
+const mobile = process.argv.includes('--mobile');
+let offline = false;
+let browser;
+try {
+  browser = await chromium.launch({ executablePath: process.env.EXPENSE_EDGE_PATH, headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP *.supabase.co ~NOTFOUND,MAP *.journeyapps.com ~NOTFOUND,MAP cdn.jsdelivr.net ~NOTFOUND,MAP accounts.google.com ~NOTFOUND'] });
+  const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
+  await context.addInitScript(powerSync => {
+    // Tab-local network requests are intercepted by the browser fixture. SQLite still uses a real worker and WASM.
+    Object.defineProperty(window, 'SharedWorker', { value: undefined });
+    window.cspViolations = [];
+    addEventListener('securitypolicyviolation', event =>
+      window.cspViolations.push([event.effectiveDirective, event.blockedURI, event.sourceFile, event.lineNumber, event.columnNumber]));
+    const fetchFromBrowser = window.fetch.bind(window);
+    window.fetch = async (input, options) => {
+      const response = await fetchFromBrowser(input, options);
+      if (response.url !== powerSync + '/sync/stream' || !response.ok) return response;
+      // Playwright serves the fixture in one chunk. Keep the mock stream open after the checkpoint.
+      const bytes = await response.arrayBuffer();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(bytes));
+          options?.signal?.addEventListener('abort', () => {
+            try { controller.close(); } catch { /* Already canceled. */ }
+          }, { once: true });
+        },
+      });
+      return new Response(stream, { headers: response.headers });
+    };
+  }, powerSync);
+  await context.routeWebSocket('**/*', ws => {
+    unexpected.push(new URL(ws.url()).origin);
+    ws.close();
+  });
+  await context.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === origin) return route.continue();
+    if (offline) return route.abort('internetdisconnected');
+    const cors = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS, HEAD', 'access-control-expose-headers': '*' };
+    if ([supabase, powerSync, new URL(ocrModel).origin].includes(url.origin) && request.method() === 'OPTIONS') {
+      return route.fulfill({ status: 204, headers: cors });
+    }
+    if (url.origin === supabase) {
+      if (url.pathname === '/auth/v1/authorize') {
+        requests.oauth++;
+        assert.equal(url.searchParams.get('provider'), 'google');
+        assert.equal(url.searchParams.get('redirect_to'), origin + '/');
+        assert.ok(url.searchParams.get('code_challenge'));
+        return route.fulfill({ status: 302, headers: { location: 'https://accounts.google.com/o/oauth2/v2/auth' } });
+      }
+      if (url.pathname === '/auth/v1/token') {
+        requests.exchange++;
+        assert.equal(request.postDataJSON().auth_code, 'local-fixture');
+        assert.ok(request.postDataJSON().code_verifier);
+        return route.fulfill({ headers: cors, json: session });
+      }
+      if (url.pathname === '/rest/v1/rpc/has_expense_workspace') {
+        requests.gate++;
+        assert.equal(request.headers().authorization, 'Bearer ' + token);
+        return route.fulfill({ headers: cors, json: true });
+      }
+      if (url.pathname === '/rest/v1/rpc/apply_expense_changes') {
+        requests.uploads++;
+        assert.equal(request.headers().authorization, 'Bearer ' + token);
+        const { request_id, changes } = request.postDataJSON();
+        assert.match(request_id, /:\d+$/);
+        assert.ok(changes.some(change => change.table === 'accounts' &&
+          change.data.name === accountName && change.data.user_id === owner));
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      if (url.pathname === '/auth/v1/user') return route.fulfill({ headers: cors, json: session.user });
+    }
+    if (url.origin === 'https://accounts.google.com') {
+      return route.fulfill({ status: 302, headers: { location: origin + '/?code=local-fixture' } });
+    }
+    if (url.origin === powerSync && url.pathname === '/sync/stream') {
+      requests.stream++;
+      assert.equal(request.headers().authorization, 'Token ' + token);
+      const body = [checkpoint, syncComplete].map(line => JSON.stringify(line)).join('\n') + '\n';
+      return route.fulfill({ status: 200, headers: cors, contentType: 'application/x-ndjson', body });
+    }
+    if (url.origin === powerSync && url.pathname.includes('write-checkpoint')) {
+      return route.fulfill({ headers: cors, json: { data: { write_checkpoint: '5' } } });
+    }
+    if (url.href === ocrModel) {
+      requests.model++;
+      return route.fulfill({ headers: cors, contentType: 'application/gzip', body: model });
+    }
+    unexpected.push(url.origin + url.pathname);
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (process.env.EXPENSE_CSP_DEBUG === '1' && ['error', 'warning'].includes(message.type())) console.log(message.text());
+  });
+  page.setDefaultTimeout(20000);
+  const signIn = page.getByRole('button', { name: 'Continue with Google' });
+  const badge = page.frameLocator('iframe[title="Powered by Netlify"]').getByRole('button', { name: /Powered by Netlify/ });
+  await page.goto(origin);
+  await signIn.waitFor();
+  await badge.waitFor();
+  assert.equal(await page.locator('iframe[title="Powered by Netlify"]').getAttribute('data-nl-ready'), '1');
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const oldHeader = await page.evaluate(async () => (await caches.match('/index.html', { ignoreSearch: true })).headers.get('Content-Security-Policy'));
+  assert.equal(oldHeader, null);
+
+  enforce = true;
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const controlChanged = new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+    await registration.update();
+    await controlChanged;
+  });
+  await page.waitForFunction(async () => (await caches.match('/index.html', { ignoreSearch: true }))?.headers.has('Content-Security-Policy'));
+  assert.equal((await page.reload()).headers()['content-security-policy'], policy);
+  await signIn.waitFor();
+  assert.equal(await page.locator('iframe[title="Powered by Netlify"][data-nl-ready]').count(), 0);
+  await signIn.click();
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+  await navigation.getByRole('link', { name: 'Accounts' }).click();
+  await page.getByRole('button', { name: 'Sign Out' }).waitFor();
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
+  await page.getByText('Synced', { exact: true }).waitFor();
+  assert.ok(requests.oauth === 1 && requests.exchange === 1 && requests.gate && requests.stream);
+  const workerHeader = await page.evaluate(async () => {
+    const cache = await caches.open((await caches.keys()).find(key => key.startsWith('workbox-precache')));
+    const keys = await cache.keys();
+    const worker = keys.find(key => /\/worker-[\w-]+\.js/.test(key.url));
+    return (await cache.match(worker)).headers.get('Content-Security-Policy');
+  });
+  assert.equal(workerHeader, policy);
+
+  await page.goto(origin + '/#/automation');
+  const scan = page.locator('input[type=file][accept*="image/png"]').first();
+  await scan.setInputFiles(fileURLToPath(new URL('./fixtures/synthetic-receipt.png', import.meta.url)));
+  await page.waitForFunction(() => [...document.querySelectorAll('input')].some(input => input.value === '48.50'), null, { timeout: 45000 });
+  assert.equal(requests.model, 1, 'Scan should use the existing model URL on a cold start');
+
+  offline = true;
+  await context.setOffline(true);
+  await navigation.getByRole('link', { name: 'Accounts' }).click();
+  await page.getByRole('button', { name: 'Link your first account' }).click();
+  const manager = page.getByRole('dialog', { name: 'Accounts' });
+  await manager.getByPlaceholder(/Account name/).fill(accountName);
+  await manager.getByRole('button', { name: 'Add Account' }).click();
+  await manager.getByText('Account added.').waitFor();
+  await manager.getByRole('button', { name: 'Close accounts' }).click();
+  assert.equal(requests.uploads, 0);
+  const response = await page.reload();
+  assert.ok(response.fromServiceWorker());
+  assert.equal(response.headers()['content-security-policy'], policy);
+  await navigation.getByRole('link', { name: 'Accounts' }).click();
+  await page.getByRole('button', { name: 'Sign Out' }).waitFor();
+  await page.locator('span').getByText(accountName, { exact: true }).first().waitFor();
+  assert.equal(await page.locator('iframe[title="Powered by Netlify"][data-nl-ready]').count(), 0);
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  const upload = page.waitForResponse(response => response.url() === supabase + '/rest/v1/rpc/apply_expense_changes');
+  offline = false;
+  await context.setOffline(false);
+  assert.equal((await upload).status(), 204);
+  await page.waitForTimeout(250);
+  assert.equal(requests.uploads, 1);
+  const violations = await page.evaluate(() => window.cspViolations);
+  // Zod checks whether it can use JIT compilation, then falls back to its interpreter.
+  assert.ok(violations.length <= 1 && violations.every(([directive, url, source]) =>
+    directive === 'script-src' && url === 'eval' && /^\/assets\/schemas-[\w-]+\.js$/.test(new URL(source).pathname)),
+  JSON.stringify(violations));
+  await page.evaluate(() => {
+    const inlineScript = document.createElement('script');
+    inlineScript.textContent = 'window.unapprovedInlineRan = true';
+    document.head.append(inlineScript);
+    return fetch('https://unapproved.invalid/').catch(() => {});
+  });
+  await page.waitForFunction(() => window.cspViolations.some(([directive, url]) => directive === 'connect-src' && url.startsWith('https://unapproved.invalid')));
+  assert.equal(await page.evaluate(() => window.unapprovedInlineRan), undefined);
+  assert.ok(await page.evaluate(() => window.cspViolations.some(([directive, url]) => directive === 'script-src-elem' && url === 'inline')));
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(errors, []);
+  console.log(`CSP passed the ${mobile ? '390px touch' : 'desktop'} packaged app, real HUD suppression, OAuth PKCE fixture, SQLite WASM, PowerSync stream, cold OCR, offline upgrade and reconnect upload, plus blocked inline script and external fetch.`);
+} finally {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+}

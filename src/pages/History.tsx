@@ -1,0 +1,208 @@
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { powerSync } from '../lib/powersync/db';
+import { useAccounts, useCategories } from '../lib/hooks/queries';
+import { bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, type HistoryRow, type LogicalPosting } from '../lib/transactions';
+import { localDate, parseMinorUnits, PERSONAL_INCOME, PERSONAL_SPEND, readNote, SIGNED_SPEND } from '../lib/ledger';
+import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
+import { useUIStore } from '../stores/useUIStore';
+import { formatCurrency } from '../lib/utils';
+import { PostingRow } from '../components/PhaseUI';
+import TransactionDetail from '../components/TransactionDetail';
+import TrashPanel from '../components/TrashPanel';
+
+const noFilters = {
+  note: '', min: '', max: '', account: '', category: '', friend: '', tag: '', from: '',
+  to: '', type: '', group: '', method: '', sort: 'newest',
+};
+type Filters = typeof noFilters;
+const groupFilters = ['Transfer', 'Payment split', 'Shared expense', 'Single'];
+const types = ['Expense', 'Income', 'Transfer', 'Settlement', 'Refund', 'Shared expense', 'Loan', 'Write-off', 'Adjustment'];
+const PAGE_SIZE = 35;
+
+function readFilters(owner: string): Filters {
+  try {
+    const saved: Partial<Filters> = JSON.parse(sessionStorage.getItem('expense-history-' + owner) ?? '{}');
+    return { ...noFilters, ...Object.fromEntries(Object.entries(saved).filter(([key, value]) => key in noFilters && typeof value === 'string')) };
+  } catch { return noFilters; }
+}
+
+async function loadHistory(owner: string) {
+  const rows = await powerSync.getAll<HistoryRow>(postingSelect.replace('SELECT t.*,',
+    `SELECT t.*, CASE WHEN ${PERSONAL_SPEND} THEN ${SIGNED_SPEND} ELSE 0 END AS personal_spend,
+    CASE WHEN ${PERSONAL_INCOME} THEN t.amount_cents ELSE 0 END AS personal_income,`) +
+    ' WHERE t.user_id=? AND julianday(t.occurred_at) IS NOT NULL ORDER BY julianday(t.occurred_at) DESC,t.id', [owner]);
+  return groupPostings(rows);
+}
+
+function compareText(haystack: string | undefined | null, needle: string) {
+  return (haystack ?? '').toLocaleLowerCase().includes(needle.trim().toLocaleLowerCase());
+}
+
+function matches(group: LogicalPosting, filters: Filters) {
+  const day = localDate(new Date(group.representative.occurred_at));
+  const minimum = filters.min ? parseMinorUnits(filters.min) : 0;
+  const maximum = filters.max ? parseMinorUnits(filters.max) : Infinity;
+  if (minimum === null || maximum === null || group.amount < minimum || group.amount > maximum) return false;
+  if (filters.type && group.type !== filters.type) return false;
+  if (filters.from && day < filters.from || filters.to && day > filters.to) return false;
+  const kind = group.id.startsWith('payment:') ? 'Payment split' : group.id.startsWith('shared:') || group.id.startsWith('planning:') ? 'Shared expense'
+    : group.type === 'Transfer' ? 'Transfer' : 'Single';
+  if (filters.group && kind !== filters.group) return false;
+  return group.legs.some(row => compareText(readNote(row.note).text, filters.note))
+    && group.legs.some(row => !filters.account || row.account_id === filters.account)
+    && group.legs.some(row => !filters.category || row.category_id === filters.category)
+    && group.legs.some(row => compareText(row.friend, filters.friend))
+    && group.legs.some(row => compareText(readNote(row.note).fields.tag?.join(' '), filters.tag))
+    && group.legs.some(row => compareText(readNote(row.note).fields.method?.join(' '), filters.method));
+}
+
+function dayTotals(groups: LogicalPosting[]) {
+  return groups.reduce((total, group) => {
+    for (const row of group.legs) {
+      total.income += row.personal_income ?? 0;
+      total.expense += row.personal_spend ?? 0;
+    }
+    return total;
+  }, { income: 0, expense: 0 });
+}
+
+export default function History() {
+  const owner = useOwnerStore(state => state.owner);
+  const [params, setParams] = useSearchParams();
+  const day = params.get('day') ?? '';
+  const { masked } = useOwnerPreferences();
+  const { currency, setNotice } = useUIStore();
+  const [storedFilters, setFilters] = useState(() => readFilters(owner));
+  const filters = useMemo(() => day ? { ...noFilters, from: day, to: day } : storedFilters, [day, storedFilters]);
+  const [count, setCount] = useState(PAGE_SIZE);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [detail, setDetail] = useState<LogicalPosting | null>(null);
+  const [action, setAction] = useState<'edit' | 'delete' | null>(null);
+  const [category, setCategory] = useState('');
+  const [tag, setTag] = useState('');
+  const [showTrash, setShowTrash] = useState(false);
+  const [error, setError] = useState('');
+  const [working, setWorking] = useState(false);
+  const { data: accounts = [] } = useAccounts(true);
+  const { data: categories = [] } = useCategories();
+  const history = useQuery({ queryKey: ['transactions', 'history', owner], queryFn: () => loadHistory(owner) });
+  const client = useQueryClient();
+
+  function update(next: Filters) {
+    if (day) setParams({}, { replace: true });
+    setFilters(next);
+    setCount(PAGE_SIZE);
+    setSelected([]);
+    try { sessionStorage.setItem('expense-history-' + owner, JSON.stringify({ ...next, min: '', max: '' })); } catch { /* Session storage is optional. */ }
+  }
+
+  const sorted = useMemo(() => {
+    const filtered = (history.data ?? []).filter(group => matches(group, masked ? { ...filters, min: '', max: '' } : filters));
+    if (!masked && filters.sort === 'largest') return filtered.sort((a, b) => b.amount - a.amount);
+    if (!masked && filters.sort === 'smallest') return filtered.sort((a, b) => a.amount - b.amount);
+    return filters.sort === 'oldest' ? filtered.reverse() : filtered;
+  }, [history.data, filters, masked]);
+  const totals = new Map<string, LogicalPosting[]>();
+  for (const group of sorted) {
+    const key = localDate(new Date(group.representative.occurred_at));
+    if (!totals.has(key)) totals.set(key, []);
+    totals.get(key)!.push(group);
+  }
+  const chronological = masked || ['newest', 'oldest'].includes(filters.sort);
+  const visibleDays = new Map<string, LogicalPosting[]>();
+  for (const group of sorted.slice(0, count)) {
+    const key = chronological ? localDate(new Date(group.representative.occurred_at)) : '';
+    if (!visibleDays.has(key)) visibleDays.set(key, []);
+    visibleDays.get(key)!.push(group);
+  }
+
+  const input = (key: keyof Filters, label: string, type = 'text') => <label>{label}<input className="phase-field" type={type}
+    inputMode={key === 'min' || key === 'max' ? 'decimal' : undefined} value={filters[key]} onChange={event => update({ ...filters, [key]: event.target.value })} /></label>;
+  const select = (key: keyof Filters, label: string, values: Array<[string, string]>) => <label>{label}<select className="phase-field"
+    value={filters[key]} onChange={event => update({ ...filters, [key]: event.target.value })}>{values.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>;
+
+  async function apply() {
+    setError('');
+    setWorking(true);
+    try {
+      if (action === 'delete') {
+        const batch = await moveToTrash(owner, selected);
+        setNotice({ text: `Moved ${selected.length} to Trash.`, undoBatch: batch });
+      } else {
+        await bulkEdit(owner, selected, category, tag.trim());
+        setNotice({ text: 'Transactions updated.' });
+      }
+      setSelected([]);
+      setAction(null);
+      await refreshLedger(client);
+    } catch {
+      setError('Could not complete the action. Review the selection and try again.');
+    } finally { setWorking(false); }
+  }
+
+  return <div className="phase-page phase-history">
+    <header className="phase-between"><h1>History</h1><div className="phase-actions">
+      <Link className="phase-chip" to="/calendar">Calendar</Link><button className="phase-chip" onClick={() => setShowTrash(!showTrash)}>{showTrash ? 'Transactions' : 'Trash'}</button>
+    </div></header>
+    {day && <p className="phase-muted">Showing transactions for {day}</p>}
+    {showTrash ? <TrashPanel /> : <>
+      <div className="phase-card">
+        <div className="phase-form-grid">
+          {input('note', 'Search notes or merchants')}
+          {select('sort', 'Sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ...(!masked ? [['largest', 'Largest'], ['smallest', 'Smallest']] as Array<[string, string]> : [])])}
+        </div>
+        <details className="mt-3">
+          <summary className="phase-link">Transaction filters</summary>
+          <div className="phase-form-grid">
+            {!masked && <>{input('min', 'Minimum amount')}{input('max', 'Maximum amount')}</>}
+            {input('from', 'From date', 'date')}{input('to', 'Through date', 'date')}
+            {select('category', 'Category', [['', 'Any category'], ...categories.map(row => [row.id, row.name] as [string, string])])}
+            {select('account', 'Account', [['', 'Any account'], ...accounts.map(row => [row.id, row.name] as [string, string])])}
+            {select('type', 'Type', [['', 'Any type'], ...types.map(type => [type, type] as [string, string])])}
+            {select('group', 'Group', [['', 'Any group'], ...groupFilters.map(type => [type, type] as [string, string])])}
+            {input('friend', 'Friend')}{input('tag', 'Tag')}{input('method', 'Payment method')}
+          </div>
+        </details>
+        <div className="phase-actions">
+          <button className="phase-chip" onClick={() => update(noFilters)}>Clear filters</button>
+          <button className="phase-chip" aria-pressed={selectionMode} onClick={() => { setSelectionMode(!selectionMode); setSelected([]); setAction(null); }}>Select transactions</button>
+          {!!selected.length && <><button className="phase-chip" onClick={() => setAction('edit')}>Change category or tag</button>
+            <button className="phase-chip phase-negative" onClick={() => setAction('delete')}>Move selected to Trash</button></>}
+        </div>
+      </div>
+      {action && <div className="phase-card">
+        <h2>{action === 'delete' ? 'Confirm moving to Trash' : 'Confirm bulk change'}</h2>
+        <p>{selected.length} selected transactions. Linked postings are handled together.</p>
+        <ul className="phase-muted">{sorted.filter(group => selected.includes(group.id)).slice(0, 8).map(group => <li key={group.id}>{group.title}</li>)}</ul>
+        {action === 'edit' && <div className="phase-form-grid mt-2">
+          <label>Category<select className="phase-field" value={category} onChange={event => setCategory(event.target.value)}>
+            <option value="">Keep category</option>{categories.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}</select></label>
+          <label>Add tag<input className="phase-field" maxLength={40} value={tag} onChange={event => setTag(event.target.value)} /></label>
+        </div>}
+        <div className="phase-actions"><button className="phase-chip" disabled={working} onClick={() => { setAction(null); setError(''); }}>Cancel</button>
+          <button className="phase-chip" disabled={working || !selected.length || (action === 'edit' && !category && !tag.trim())} onClick={() => void apply()}>Confirm</button></div>
+        {error && <p role="alert" className="phase-negative">{error}</p>}
+      </div>}
+      {history.isPending ? <p className="phase-section" role="status">Loading History…</p> : history.isError
+        ? <p className="phase-section" role="alert">Could not load History. <button className="phase-link" onClick={() => void history.refetch()}>Retry</button></p>
+        : !sorted.length ? <p className="phase-section phase-muted">No matching transactions.</p> : null}
+      {[...visibleDays].map(([day, groups]) => {
+        const subtotal = dayTotals(totals.get(day) ?? []);
+        return <section className="phase-card" key={day || 'amount'}>
+          {!!day && <div className="phase-between"><h2>{new Date(day + 'T12:00:00').toLocaleDateString('en-GB', { dateStyle: 'medium' })}</h2>
+            {!masked && <span className="phase-muted">{formatCurrency(subtotal.income, currency, true)} in · {formatCurrency(subtotal.expense, currency, true)} spent</span>}</div>}
+          {groups.map(group => <div className="flex items-center gap-2" key={group.id}>
+            {selectionMode && <label className="phase-icon-button"><input type="checkbox" disabled={!group.editable} checked={selected.includes(group.id)}
+              aria-label={'Select ' + group.title} onChange={event => setSelected(event.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))} /></label>}
+            <PostingRow group={group} currency={currency} onOpen={() => setDetail(group)} />
+          </div>)}
+        </section>;
+      })}
+      {sorted.length > count && <button className="phase-chip mt-3" onClick={() => setCount(count + PAGE_SIZE)}>Load more</button>}
+    </>}
+    {detail && <TransactionDetail group={detail} onClose={() => setDetail(null)} />}
+  </div>;
+}

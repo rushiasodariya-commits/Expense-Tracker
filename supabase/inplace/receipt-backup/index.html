@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Expense Tracker receipt backup</title>
+</head>
+<body>
+  <main>
+    <h1>Private receipt backup</h1>
+    <p>Sign in with the existing owner account. After sign-in, choose an encrypted folder on your mounted VeraCrypt drive.</p>
+    <button id="sign-in" type="button" disabled>Sign in with Google</button>
+    <button id="save" type="button" disabled>Choose folder and back up receipts</button>
+    <p id="status" role="status" aria-live="polite">Opening local backup helper…</p>
+  </main>
+  <script type="module" src="/main.mjs"></script>
+</body>
+</html>
