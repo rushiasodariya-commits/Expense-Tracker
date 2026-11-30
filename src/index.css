@@ -1,0 +1,140 @@
+@import "tailwindcss";
+@import "./workspace.css";
+@import "./phase-one.css";
+
+@theme {
+  /* ── Pastel Dark Theme ── */
+  --color-p-bg:      #101116;
+  --color-p-surface: #1a1c23;
+  --color-p-surface-high: #23262f;
+  --color-p-surface-hover: #2d303a;
+
+  /* Pastel lavender as primary */
+  --color-p-primary:     #c4b5fd;
+  --color-p-primary-dim: color-mix(in srgb, var(--color-p-primary) 13%, transparent);
+  --color-p-primary-border: color-mix(in srgb, var(--color-p-primary) 32%, transparent);
+
+  /* Pastel rose for expenses/destructive */
+  --color-p-rose:     #fda4af;
+  --color-p-rose-dim: rgba(253, 164, 175, 0.12);
+
+  /* Pastel mint for income */
+  --color-p-mint:     #6ee7b7;
+  --color-p-mint-dim: rgba(110, 231, 183, 0.12);
+
+  /* Pastel sky for accents */
+  --color-p-sky:     #bae6fd;
+  --color-p-sky-dim: rgba(186, 230, 253, 0.10);
+
+  /* Structural */
+  --color-p-outline:       #373941;
+  --color-p-outline-focus: var(--color-p-primary);
+
+  /* Text */
+  --color-p-text:     #f5f4f3;
+  --color-p-text-sub: #bdbecc;
+  --color-p-text-dim: #a1a3b1;
+
+  --radius-full: 9999px;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --background: var(--color-p-bg);
+    --foreground: var(--color-p-text);
+  }
+  html {
+    scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  * { border-color: var(--color-p-outline); }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    touch-action: pan-y;
+  }
+  /* Remove number input spinners */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+}
+
+@layer utilities {
+  /* Base card */
+  .p-card {
+    @apply bg-p-surface rounded-2xl border border-p-outline;
+  }
+  /* Highlighted / primary card */
+  .p-card-primary {
+    @apply bg-p-surface rounded-2xl border border-p-primary-border;
+    box-shadow: 0 0 0 1px rgba(196,181,253,0.08) inset;
+  }
+  /* Bottom sheet modal */
+  .p-sheet {
+    background: var(--color-p-surface);
+    @apply rounded-t-[2rem] border-t border-x border-p-outline backdrop-blur-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.6)];
+  }
+  /* Monospace for numbers */
+  .mono-num {
+    font-variant-numeric: tabular-nums;
+    @apply text-sm font-medium tracking-tight;
+  }
+  /* Input field */
+  .p-input {
+    @apply w-full bg-p-bg border border-p-outline rounded-2xl px-4 py-3.5 text-sm text-p-text placeholder-p-text-dim
+           focus:border-p-primary-border focus:outline-none focus:shadow-[0_0_0_3px_rgba(196,181,253,0.08)] transition-all;
+  }
+  /* Primary action button */
+  .p-btn-primary {
+    @apply w-full py-4 rounded-full bg-p-primary text-[#1e1040] font-semibold text-sm
+           hover:brightness-105 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  /* Ghost button */
+  .p-btn-ghost {
+    @apply flex items-center justify-center gap-2 py-3.5 px-5 rounded-full border border-p-outline
+           text-p-text-sub hover:text-p-text hover:border-p-outline-focus text-sm font-medium transition-all;
+  }
+  /* Expense pill */
+  .p-expense-icon {
+    @apply flex h-11 w-11 items-center justify-center rounded-full bg-p-rose-dim text-p-rose;
+  }
+  /* Income pill */
+  .p-income-icon {
+    @apply flex h-11 w-11 items-center justify-center rounded-full bg-p-mint-dim text-p-mint;
+  }
+  /* Transfer pill */
+  .p-transfer-icon {
+    @apply flex h-11 w-11 items-center justify-center rounded-full bg-p-primary-dim text-p-primary;
+  }
+  /* Category icon chip */
+  .p-cat-icon {
+    @apply flex h-11 w-11 items-center justify-center rounded-full bg-p-primary-dim text-p-primary;
+  }
+  /* Safe-area padding utilities for edge-to-edge PWAs */
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  /* Extend touch hit area for compact icon buttons */
+  .icon-btn-hit {
+    position: relative;
+  }
+  @media (pointer: coarse) {
+    .icon-btn-hit::after {
+      content: "";
+      position: absolute;
+      inset: -6px;
+    }
+  }
+}

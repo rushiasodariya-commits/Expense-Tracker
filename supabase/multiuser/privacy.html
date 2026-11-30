@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Privacy and terms | Expense Tracker</title>
+  <style>
+    body { background: #080a09; color: #eaf5ef; font: 1rem/1.6 system-ui, sans-serif; margin: 2rem auto; max-width: 43rem; padding: 0 1.25rem; }
+    a { color: #76e7b2; }
+    h2 { margin-top: 2rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="./">Back to Expense Tracker</a>
+    <h1 id="privacy">Privacy policy</h1>
+    <p>Expense Tracker is a personal expense, budget, and savings tracker. Each signed-in account has its own ledger.</p>
+    <h2>Google sign-in</h2>
+    <p>When you choose Continue with Google, Supabase Auth receives and stores your Google account identifier, email address and basic profile details, such as your name. Expense Tracker uses these details to sign you in, match you to your workspace and show your account name or email. Your browser keeps a Supabase session so you can reopen the app. PowerSync receives a Supabase access token to verify your account and sync your ledger. Expense Tracker uses Google account data for sign-in, account display and access to your workspace.</p>
+    <h2>Ledger records and receipts</h2>
+    <p>Records you enter are stored in your browser for offline use. Supabase stores synced records, and PowerSync delivers them to your signed-in devices. Receipt images stay on the device unless you choose private upload. Uploaded copies go to your account’s private Supabase Storage folder. Netlify serves the website files.</p>
+    <p>The hosted app uses HTTPS. The backend checks your signed-in account before granting access to its records and uploaded receipts. Use a separate browser profile on shared devices to protect your local copies.</p>
+    <h2>Keeping and deleting data</h2>
+    <p>Stored account details and synced records remain available while you keep your workspace. You can export a backup and remove individual entries and receipts in the app. Signing out leaves offline records in that browser for your next sign-in. Clearing this site’s browser data removes local copies and can discard unsynced edits. To request deletion of your Expense Tracker account and its stored data, contact the support email listed on the Google sign-in consent screen.</p>
+    <h1 id="terms">Terms of use</h1>
+    <p>Use your own account and only enter information you have permission to store. Expense Tracker is for personal record-keeping. Keep a backup of records you rely on. Sync and first sign-in require an internet connection and depend on the availability of the hosting and backend services.</p>
+  </main>
+</body>
+</html>

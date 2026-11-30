@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Expense Tracker rehearsal sign-in</title>
+</head>
+<body>
+  <main>
+    <h1>Expense Tracker rehearsal sign-in</h1>
+    <p>This local page uses only the independent rehearsal project's Auth service.</p>
+    <form>
+      <label for="publishable-key">Rehearsal project publishable key</label>
+      <input id="publishable-key" type="password" required autocomplete="off" spellcheck="false">
+      <button type="submit">Continue with Google</button>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="sign-out" type="button" hidden>Sign out of this check</button>
+  </main>
+  <script type="module" src="/main.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Expense Tracker rehearsal access check</title>
+</head>
+<body>
+  <main>
+    <h1>Rehearsal access check</h1>
+    <p>Use the existing synthetic receipt and the approved temporary non-owner account. This helper runs on localhost and sends the test password directly to rehearsal Supabase Auth.</p>
+    <p><label>Private object path for the uploaded synthetic receipt
+      <input id="receipt-path" spellcheck="false" autocomplete="off" placeholder="owner UUID/receipt UUID.jpg">
+    </label></p>
+    <button type="button" id="signed-out" disabled>Check signed-out access</button>
+    <p><label>Temporary test account password
+      <input id="test-password" type="password" autocomplete="off">
+    </label></p>
+    <button type="button" id="non-owner" disabled>Check non-owner access</button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <ul id="results"></ul>
+  </main>
+  <script type="module" src="/access.mjs"></script>
+</body>
+</html>

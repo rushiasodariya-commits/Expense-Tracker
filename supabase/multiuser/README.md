@@ -1,0 +1,55 @@
+# Shared Expense Tracker setup
+
+Use a new Supabase project, a new PowerSync instance, a separate Google OAuth client and project, and a separate Netlify site. The shared edition opens to a public sign-in page and gives each account a starter Cash account, categories, ledger, and private receipt folder. Reuse the same service accounts and free organizations if their limits allow it. Google manages the consent screen and audience at project level, so a separate Google Cloud project allows the shared edition's audience to change independently. [Google OAuth project guidance](https://developers.google.com/identity/siwg/best-practices) · [Supabase Free limits](https://supabase.com/docs/guides/platform/billing-on-supabase) · [PowerSync Free limits](https://powersync.com/pricing)
+
+## Personal edition backup
+
+The working local personal release archive is copied to `.personal-backup-2026-11-30/expense-tracker-personal-release.zip`. Its SHA-256 matches the previously verified 94-file release, and the archive contains the app entry point, web manifest, service worker and JavaScript entry. No server credentials or personal financial records were copied to the workspace backup folder. For a separate private ledger backup, wait for **Synced** in the personal app, download any privately uploaded receipt images needed in the backup, then use **Accounts → Backup and restore → Download encrypted backup**. Store the export and its password privately. [Personal setup](../../PRODUCTION_SETUP.md)
+
+## Prepared locally
+
+Run `node supabase/rehearsal/prepare.mjs --multiuser` to generate the reviewed files in `.multiuser-prepared`. The generator uses the existing migration sources and omits legacy cron jobs and singleton owner enrollment. The schema transaction checks that the target has no app tables, Auth users, app bucket, or PowerSync publication before it creates anything.
+
+| File | Purpose |
+| --- | --- |
+| `01-multiuser-schema.sql` | Creates the ledger and planning schema with permanent authenticated account access and per-account row and receipt policies on the empty project. |
+| `02-powersync-publication.sql` | Creates a dedicated replication login and a read-only publication of the 17 app tables. Replace the password placeholder privately. |
+| `sync-streams.yaml` | Selects only the signed JWT subject's data, with authenticated role and non-anonymous claim checks. Budget links are scoped through their parent budget. |
+
+The browser binds its SQLite database and settings to the account from its startup session. The server verifies access before a new browser displays the ledger or starts sync. A verified account can reopen its offline copy. Switching accounts hides the previous workspace, reloads the page and opens the next account's database. The shared edition has its own Vite environment directory and rejects the known personal backend.
+
+## PowerSync Free capacity
+
+PowerSync Free includes two instances across the organization. The project creation form can provision two default instances, named Development and Production. If the inventory shows one free slot, turn off automatic instance creation for the new project, then add a single dedicated shared instance. If both slots are taken, check the existing Production entry first. The archived working personal build points to the endpoint configured for the personal Development instance. [PowerSync pricing](https://powersync.com/pricing) · [PowerSync Dashboard](https://docs.powersync.com/tools/powersync-dashboard#hierarchy-organization-project-instance) · [Cloud instance setup](https://docs.powersync.com/configuration/powersync-service/cloud-instances)
+
+An existing candidate can serve the shared edition under its current PowerSync project when it has a distinct instance ID and endpoint and there is evidence it is unassigned. Check **Connect** for the URL, **Health** for deploy history and client activity, **Database Connection** for a configured source, and **Client Auth** and **Sync Streams** for any prior setup. Confirm no existing application or test environment depends on that endpoint. An idle or deprovisioned state alone gives no evidence that an instance is unassigned. Keep the inspection read-only. Request explicit approval for the identified candidate before adding a database connection, client auth or stream. Scope the new configuration to that instance and the separate shared Supabase backend. [PowerSync Dashboard](https://docs.powersync.com/tools/powersync-dashboard#project--instance-level) · [Inactive instances](https://docs.powersync.com/resources/usage-and-billing#inactive-instances)
+
+If no unused capacity is available, PowerSync Open Edition is a supported zero-license-cost alternative. It uses the existing SDK and Sync Streams. An independent always-on host, durable Postgres or MongoDB bucket storage, public HTTPS, and the shared Supabase JWKS are required. Configure it only after an eligible zero-cost host is confirmed and the user approves the hosting choice. A static Netlify deployment cannot run the sync server. Supabase Realtime alone lacks durable offline catch-up and would require a new sync implementation. [PowerSync self-hosting](https://docs.powersync.com/intro/self-hosting) · [Deployment architecture](https://docs.powersync.com/maintenance-ops/self-hosting/deployment-architecture) · [Supabase Realtime delivery](https://supabase.com/blog/realtime-or-pipelines-how-to-choose-the-right-tool)
+
+## Provision and rehearse
+
+1. Create an empty Supabase Free project named `expense-tracker-shared`. In its SQL Editor run [the read-only preflight](preflight.sql). Expect `logical`, `true`, `0`, `0`, `false`, `false`. Share the new project reference and approval for the two reviewed SQL batches only on that project. Keep sign-ups closed until policies are in place. After applying the two generated batches, run [the read-only provisioning check](verify-provisioning.sql) and require all seven results to be `true`.
+2. Allocate a dedicated PowerSync instance using the capacity check above. Connect it to the new project with the dedicated role and TLS verification. Enable Supabase Auth with this project's asymmetric signing keys. Validate the generated YAML before activation. Keep the replication password in the PowerSync dashboard if using Cloud. [PowerSync Supabase Auth](https://docs.powersync.com/configuration/auth/supabase-auth)
+3. In the new Google Cloud project create a Web OAuth client. Add `https://<NEW_PROJECT_REF>.supabase.co/auth/v1/callback` under Authorized redirect URIs and `http://localhost:5182` under Authorized JavaScript origins. Use the basic `openid`, `email`, and `profile` scopes and a Testing audience. Save the new client ID and secret in the new Supabase project's Google provider. In Supabase allow the two exact localhost redirects `http://localhost:5182/` and `http://localhost:5182/supabase/multiuser/verify.html`. Enable permanent Google sign-ups after the schema and private receipt policy checks pass. Keep email/password and anonymous sign-ins disabled. Use only synthetic records before release. [Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Google OAuth app states](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview)
+4. Enter the new project ref, project URL, publishable key and PowerSync instance URL in `.multiuser-local/.env` using the generated example. Start `npm.cmd run multiuser:verify` and open `http://localhost:5182/supabase/multiuser/verify.html` in a clean browser profile. Sign in as A and B with two different approved Google accounts in the same tab and click **Verify isolation**. The verifier exercises real database writes, idempotent retries, cross-account REST and upload denials, private receipt upload and denial, and initial PowerSync downloads for both accounts. Close the verifier tab when it finishes. The synthetic records are left in the shared database. The verifier is served locally and excluded from the release build.
+5. Run `npm.cmd run multiuser:build` to build and check the release. It checks the bundled backend, the public privacy page, the manifest, install icons and every service-worker precache path. Stop the verifier and serve the release build with `npm.cmd run preview -- --mode multiuser --outDir .multiuser-app --host localhost --port 5182 --strictPort`. In the first account, check that a new synthetic expense reaches a second browser profile only for that account. Save a second expense offline, reload and confirm it syncs once after reconnecting. Require the two-account verifier and production preview checks to pass before deployment.
+
+## Publish after approval
+
+Review the [privacy and terms copy](privacy.html), provide an appropriate support contact in Google Cloud, and confirm the public site's domain satisfies Google's requirements. Reserve the separate Netlify project's name and configure its exact HTTPS origin in Supabase and Google. Keep the personal site's visibility settings in place. After the localhost isolation and production-preview checks pass and deployment is approved, upload the built `.multiuser-app` folder to the separate Netlify project, with `index.html` and `assets` at the deployment root. Verify hosted sign-in, the privacy page, account isolation, the app manifest and service worker. Move the shared Google Auth audience out of testing only after approval and any required verification. Keep the shared installation URL within the test group until Android verification passes. [Google OAuth requirements](https://developers.google.com/identity/protocols/oauth2/policies) · [Netlify direct upload](https://docs.netlify.com/start/quickstarts/netlify-drop-quickstart/)
+
+On Android open the approved URL in Chrome, sign in and wait for **Synced**. Choose **⋮ → Install and create shortcut → Install** and open the icon. Check standalone display and offline replay on the phone. Review free plan quotas and inactivity behavior before inviting users. [Chrome installation](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid) · [PowerSync limits](https://powersync.com/pricing) · [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing)
+
+## Repeat local account isolation tests
+
+The test tools install in ignored workspace directories. The browser test builds with synthetic endpoint values, blocks external app traffic, and removes its temporary environment override.
+
+```powershell
+node supabase/rehearsal/prepare.mjs --multiuser
+npm.cmd install --prefix .multiuser-qa --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.6.1
+npm.cmd install --prefix .multiuser-sync-qa --no-save --package-lock=false --ignore-scripts @powersync/service-sync-rules@0.45.1
+npm.cmd install --prefix .multiuser-browser-qa --no-save --package-lock=false --ignore-scripts playwright-core@1.65.1
+node tests/multiuser-postgres.mjs
+$env:EXPENSE_EDGE_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+node tests/multiuser-browser.mjs
+```
