@@ -41,7 +41,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(values.VITE_SUPABASE_ANON_KEY ?? '')) {
       throw new Error('Rehearsal mode requires the project publishable key.');
     }
-    if (inplace && Object.keys(values).some(key => !['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_POWERSYNC_URL'].includes(key))) {
+    if (inplace && Object.keys(values).some(key => !['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_POWERSYNC_URL', 'VITE_STATEMENT_IMPORT_ENABLED'].includes(key))) {
       throw new Error('Unexpected browser variable in the in-place configuration.');
     }
     let sync: URL;
@@ -76,7 +76,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     const privateEnvFile = path.join(rehearsalEnv, '.env');
     const privateConfig = existsSync(privateEnvFile) ? readFileSync(privateEnvFile, 'utf8') : '';
     const privateEndpoint = parseEnv(privateConfig).VITE_POWERSYNC_URL?.replace(/\/$/, '');
-    const sharedKeys = ['VITE_MULTIUSER_PROJECT_REF', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_POWERSYNC_URL'];
+    const sharedKeys = ['VITE_MULTIUSER_PROJECT_REF', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_POWERSYNC_URL', 'VITE_STATEMENT_IMPORT_ENABLED'];
     if (!ref || !/^[a-z0-9]{20}$/.test(ref) || ref === 'vwstkkuydxioacskwwdk' ||
         values.VITE_SUPABASE_URL !== `https://${ref}.supabase.co` ||
         !/^sb_publishable_[A-Za-z0-9_-]+$/.test(values.VITE_SUPABASE_ANON_KEY ?? '') ||
@@ -140,9 +140,10 @@ export default defineConfig(({ mode, command, isPreview }) => {
       workbox: {
         importScripts: ['expense-share.js'],
         maximumFileSizeToCacheInBytes: 5000000,
+        globPatterns: ['**/*.{js,mjs,wasm,css,html}'],
         // A policy change must refresh cached document and worker response headers on installed PWAs.
         manifestTransforms: headersRevision ? [async entries => ({
-          manifest: entries.map(entry => /\.(?:html|js)$/.test(entry.url)
+          manifest: entries.map(entry => /\.(?:html|js|mjs)$/.test(entry.url)
             ? { ...entry, revision: (entry.revision ?? '') + '-' + headersRevision }
             : entry),
         })] : [],

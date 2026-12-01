@@ -10,7 +10,10 @@ function payload(entry: CrudEntry) {
     if (data[key] === 0 || data[key] === 1) data[key] = data[key] === 1;
   }
   if (entry.table === 'user_settings') delete data.id;
-  return { table: entry.table, op: entry.op, id: entry.id, data };
+  const previous = entry.previousValues?.note;
+  const statement_previous_note = entry.table === 'transactions' && typeof previous === 'string' &&
+    /\[stmt-batch:[^\]]+\]/.test(previous) ? previous : undefined;
+  return { table: entry.table, op: entry.op, id: entry.id, data, ...(statement_previous_note ? { statement_previous_note } : {}) };
 }
 
 export class SupabaseConnector implements PowerSyncBackendConnector {

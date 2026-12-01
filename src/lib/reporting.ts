@@ -70,9 +70,21 @@ export function summarizeReport(rows: ReportRow[], period: Period) {
   const purchases = new Map<string, Purchase>();
   let unknownMerchant = 0, unknownMethod = 0, weekday = 0, weekend = 0;
   const totals = zero();
+  const breakdown = { grossExpenses: 0, creditsAgainstExpenses: 0, reimbursements: 0,
+    savingsAndInvestmentsIn: 0, savingsAndInvestmentsOut: 0, unresolvedIn: 0, unresolvedOut: 0 };
   for (const row of rows) {
     const { text, fields } = readNote(row.note);
     const amounts = { ...zero(), spend: row.spend, income: row.earned };
+    if (row.spend > 0) breakdown.grossExpenses += row.spend;
+    if (row.spend < 0) breakdown.creditsAgainstExpenses -= row.spend;
+    const statementKind = fields['stmt-kind']?.[0];
+    if (statementKind === 'reimbursement') breakdown.reimbursements -= row.spend;
+    if (statementKind === 'savings' || statementKind === 'investment') {
+      breakdown[row.type === 'transfer_in' ? 'savingsAndInvestmentsIn' : 'savingsAndInvestmentsOut'] += row.amount_cents;
+    }
+    if (statementKind === 'unresolved') {
+      breakdown[row.type === 'transfer_in' ? 'unresolvedIn' : 'unresolvedOut'] += row.amount_cents;
+    }
     if (row.account_id) {
       if (fields.reconcile) amounts.adjustments = row.type === 'income' ? row.amount_cents : -row.amount_cents;
       else if (row.type === 'transfer_in') amounts.transferIn = row.amount_cents;
@@ -111,7 +123,7 @@ export function summarizeReport(rows: ReportRow[], period: Period) {
   const start = period.start ?? days[0]?.day ?? null;
   const numberOfDays = start ? dayCount(start, period.end) : 0;
   const weekendDays = start ? Math.floor(numberOfDays / 7) * 2 + Array.from({ length: numberOfDays % 7 }, (_, index) => (dateFor(start).getUTCDay() + index) % 7).filter(day => day === 0 || day === 6).length : 0;
-  return { totals, days, months: [...months].sort(([a],[b]) => a.localeCompare(b)).map(([month, value]) => ({ month, ...value })),
+  return { totals, breakdown, days, months: [...months].sort(([a],[b]) => a.localeCompare(b)).map(([month, value]) => ({ month, ...value })),
     categories: ranked(categories), merchants: ranked(merchants), methods: ranked(methods), unknownMerchant, unknownMethod,
     weekday, weekend, weekendDays, weekdays: numberOfDays - weekendDays, numberOfDays, start,
     dailyAverage: numberOfDays ? symmetricRound(totals.spend / numberOfDays) : null,
@@ -174,12 +186,19 @@ export function reportCsv(report: Report, period: Period, currency: string, prio
   const rows: unknown[][] = [['Section', 'Period or label', 'Measure', 'Amount in ' + currency],
     ['Period', report.start ?? '', 'Through', period.end], ['Summary', '', 'Calendar days', report.numberOfDays]];
   if (mode === 'cash') {
-    rows.push(['Summary', '', 'Cash received', report.totals.cashIn/100], ['Summary', '', 'Cash paid', report.totals.cashOut/100],
+    rows.push(['Summary', '', 'Total incoming cash movements', (report.totals.cashIn + report.totals.transferIn)/100],
+      ['Summary', '', 'Total outgoing cash movements', (report.totals.cashOut + report.totals.transferOut)/100],
+      ['Summary', '', 'Cash received excluding transfers', report.totals.cashIn/100], ['Summary', '', 'Cash paid excluding transfers', report.totals.cashOut/100],
+      ['Summary', '', 'Savings and investments in', report.breakdown.savingsAndInvestmentsIn/100],
+      ['Summary', '', 'Savings and investments out', report.breakdown.savingsAndInvestmentsOut/100],
+      ['Summary', '', 'Unresolved cash in', report.breakdown.unresolvedIn/100], ['Summary', '', 'Unresolved cash out', report.breakdown.unresolvedOut/100],
       ['Summary', '', 'Adjustments', report.totals.adjustments/100], ['Summary', '', 'Transfer in', report.totals.transferIn/100],
       ['Summary', '', 'Transfer out', report.totals.transferOut/100], ['Summary', '', 'Account cash change', accountCashChange(report.totals)/100]);
     for (const month of report.months) rows.push(['Month', month.month, 'Cash received', month.cashIn/100], ['Month', month.month, 'Cash paid', month.cashOut/100], ['Month', month.month, 'Account cash change', accountCashChange(month)/100]);
   } else {
     rows.push(['Summary', '', 'Personal spending', report.totals.spend/100], ['Summary', '', 'Earned income', report.totals.income/100],
+      ['Summary', '', 'Gross expenses', report.breakdown.grossExpenses/100], ['Summary', '', 'Expense credits', report.breakdown.creditsAgainstExpenses/100],
+      ['Summary', '', 'Reimbursements included in expense credits', report.breakdown.reimbursements/100],
       ['Summary', '', 'Daily spending average', report.dailyAverage === null ? '' : report.dailyAverage/100],
       ['Summary', '', 'Weekday spending', report.weekday/100], ['Summary', '', 'Weekend spending', report.weekend/100]);
     for (const month of report.months) rows.push(['Month', month.month, 'Spending', month.spend/100], ['Month', month.month, 'Earned income', month.income/100]);

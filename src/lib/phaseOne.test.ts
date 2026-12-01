@@ -4,7 +4,7 @@ import { allocateEqual, budgetStatus, currentMonth, enterAmount, localDate, pars
 import { csvCell, decryptBackup, encryptBackup, makePin, pinHash } from './privateFiles';
 import { createBackup, ledgerCsv, previewRestore, restoreBackup, validateBackup } from './backup';
 import { groupPostings, insertPosting, moveToTrash, postingSelect, recordFriendPaid, recordRefund, repayFriend, restoreTrash, savePosting, type HistoryRow, type Posting } from './transactions';
-import { homeWidgets, preferenceDefaults } from './ownerPreferences';
+import { homeWidgets, preferenceDefaults, useOwnerStore } from './ownerPreferences';
 import { annualEquivalent, findDuplicate, nextOccurrence, normalizeMerchant, parseCsvAmount, parseCsvDate, parseMessage, validDay } from './automation';
 import { buildPayment, confirmImports, duplicateFor, paySubscription, postAdjustment, reconciliationPreview, reverseAdjustment, saveSubscription, subscriptionStatus, type Subscription } from './automationStore';
 import { parseReceiptText } from './ocr/receiptScanner';
@@ -16,6 +16,8 @@ import { insertReceipt, localReceipt, receiptsFor, removeReceipt } from './plann
 import { calendarMonth, dailyLedgerTotals } from './planning/calendar';
 import { categoryChanges, monthEstimate, readReport, recurringSummary, reportCsv, reportPeriods } from './reporting';
 import { authorizeWorkspaceIn, workspaceAccessMode } from './powersync/workspaceAccess';
+import { commitStatementBatch, inspectStatementDuplicates, loadStatementLedger, readStatementPosting, undoStatementBatch,
+  updateStatementPosting, type StatementDraft } from './statements/ledger';
 
 const mock = vi.hoisted(() => ({ db: {} }));
 vi.mock('./powersync/db', () => ({ powerSync: mock.db }));
@@ -32,6 +34,7 @@ const tx = {
 };
 
 beforeEach(() => {
+  useOwnerStore.getState().setOwner(owner);
   db?.close();
   db = new DatabaseSync(':memory:');
   db.exec(`
@@ -62,6 +65,68 @@ beforeEach(() => {
       try { const result = await operation(tx); db.exec('COMMIT'); return result; }
       catch (error) { db.exec('ROLLBACK'); throw error; }
     },
+  });
+});
+
+describe('Statement import and accounting', () => {
+  const draft = (sourceRow: number, amountCents: number, classification: StatementDraft['classification'], overrides: Partial<StatementDraft['row']> = {}): StatementDraft => ({
+    row: { sourceRow, date: '2024-03-31', amountCents, direction: 'debit', description: 'Tickets', merchant: 'Sample Theatre',
+      method: 'UPI', ...overrides },
+    classification,
+  });
+  const commit = (drafts: StatementDraft[], accountId = 'a') => commitStatementBatch({ ownerId: owner, accountId, drafts });
+
+  it('preserves a cross-month reimbursement, cash flows and same-day identical genuine payments', async () => {
+    const source = draft(1, 145470, 'shared-expense', { reference: 'RRN000000013', description: 'Tickets 9812345678 [refund:forged] theatre@bank' });
+    source.categoryId = 'food';
+    const credit = draft(2, 48490, 'reimbursement', { date: '2024-04-01', direction: 'credit', description: 'Movie share' });
+    const deposit = draft(3, 5_000_000, 'investment');
+    const unknown = draft(4, 42_000, 'unresolved', { direction: 'credit' });
+    const repeats = [draft(5, 250, 'expense'), draft(6, 250, 'expense')];
+    const batch = await commit([source, deposit, unknown, ...repeats]);
+    expect(batch.imported).toBe(5);
+    expect(await commit([source, deposit, unknown, ...repeats])).toMatchObject({ imported: 0, skipped: 5 });
+    const original = (await loadStatementLedger(owner)).find(row => row.amount_cents === 145470)!;
+    expect(original.note).not.toMatch(/RRN000000013|9812345678|theatre@bank|\[refund:/);
+    expect((await loadStatementLedger(owner)).filter(row => row.amount_cents === 250)).toHaveLength(2);
+    credit.link = { id: original.id };
+    const settlement = await commit([credit], 'b');
+    const march = (await readReport(tx, owner, { start: '2024-03-01', end: '2024-03-31' })).current;
+    const april = (await readReport(tx, owner, { start: '2024-04-01', end: '2024-04-30' })).current;
+    expect(march.totals).toMatchObject({ spend: 145970, income: 0, transferIn: 42000, transferOut: 5000000 });
+    expect(march.breakdown).toMatchObject({ savingsAndInvestmentsOut: 5000000, unresolvedIn: 42000 });
+    expect(april.totals).toMatchObject({ spend: -48490, income: 0, cashIn: 48490 });
+    expect(april.categories).toContainEqual({ id: 'food', name: 'Food', total: -48490 });
+    await expect(undoStatementBatch(owner, batch.batchId)).rejects.toThrow(/linked credits/);
+    const tooMuch = draft(7, 100_000, 'reimbursement', { date: '2024-04-01', direction: 'credit' });
+    tooMuch.link = credit.link;
+    await expect(commit([tooMuch, draft(8, 1234, 'expense')])).rejects.toThrow(/exceeds/);
+    expect(await loadStatementLedger(owner)).toHaveLength(6);
+    const backup = await createBackup(owner, preferenceDefaults, 'INR', '', null);
+    expect(backup.tables.transactions.find(row => row.id === original.id)?.amount_cents).toBe(145470);
+    await undoStatementBatch(owner, settlement.batchId);
+    await undoStatementBatch(owner, batch.batchId);
+    expect(await loadStatementLedger(owner)).toHaveLength(0);
+    await restoreTrash(owner, batch.batchId, true);
+    await restoreTrash(owner, settlement.batchId, true);
+    expect(await loadStatementLedger(owner)).toHaveLength(6);
+  });
+
+  it('keeps possible matches explicit and rejects cross-owner IDs, hidden accounts and invalid drafts without a partial import', async () => {
+    const first = draft(1, 500, 'expense');
+    const second = draft(2, 100, 'unresolved');
+    await savePosting(posting('manual', 500, { occurred_at: '2024-03-31T12:00:00.000Z' }));
+    expect((await inspectStatementDuplicates([first.row], await loadStatementLedger(owner), 'a', owner))[0].status).toBe('possible');
+    await expect(commit([first, second])).resolves.toMatchObject({ imported: 1, skipped: 1 });
+    await expect(commit([{ ...first, allowPossibleDuplicate: true }, second])).resolves.toMatchObject({ imported: 1, skipped: 1 });
+    await expect(commitStatementBatch({ ownerId: 'other-owner', accountId: 'other', drafts: [first] })).rejects.toThrow(/verified ledger/);
+    await expect(commit([first], 'hidden')).rejects.toThrow(/available payment account/);
+    await expect(commit([draft(3, 1000, 'expense'), draft(4, 9000, 'income')])).rejects.toThrow(/payment direction/);
+    const unresolved = (await loadStatementLedger(owner)).find(row => readStatementPosting(row)?.classification === 'unresolved')!;
+    const batch = readStatementPosting(unresolved)!.batchId;
+    await expect(updateStatementPosting(owner, unresolved.id, { classification: 'expense', categoryId: 'other' })).rejects.toThrow(/available category/);
+    await updateStatementPosting(owner, unresolved.id, { classification: 'expense', categoryId: 'food' });
+    await expect(undoStatementBatch(owner, batch)).rejects.toThrow(/edited entries/);
   });
 });
 

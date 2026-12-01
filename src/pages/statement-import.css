@@ -1,0 +1,54 @@
+.statement-page { max-width: 860px; width: 100%; }
+.statement-page > header { margin-bottom: 12px; }
+.statement-page > header > div { min-width: 0; }
+.statement-page > header p { margin-top: 4px; }
+.statement-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--color-p-outline); }
+.statement-tabs button { padding: 0 10px; min-height: 44px; border-bottom: 2px solid transparent; }
+.statement-tabs button[aria-current="page"] { color: var(--color-p-primary); border-bottom-color: currentColor; font-weight: 650; }
+.statement-page label { display: block; }
+.statement-page .phase-field { margin-top: 5px; min-width: 0; }
+.statement-page input[type="checkbox"] { accent-color: var(--color-p-primary); flex: none; width: 17px; height: 17px; }
+.statement-subtext { margin-top: 6px; }
+.statement-disclosure { margin-top: 10px; }
+.statement-disclosure > summary { display: list-item; min-height: 44px; align-content: center; cursor: pointer; color: var(--color-p-primary); }
+.statement-issues { list-style: disc; padding-inline-start: 20px; margin-block: 4px 8px; }
+.statement-issues li + li { margin-top: 4px; }
+.statement-mapping { border: 0; padding: 0; min-width: 0; }
+.statement-mapping legend { font-weight: 650; margin-bottom: 4px; }
+.statement-mapping .phase-form-grid { margin-block: 10px; }
+.statement-attention { padding: 10px 12px; border-inline-start: 3px solid var(--color-p-primary); background: var(--color-p-surface-high); border-radius: 8px; margin-top: 10px; }
+.statement-review { display: grid; gap: 10px; }
+.statement-list { display: grid; gap: 8px; }
+.statement-row { padding: 10px 12px; border: 1px solid var(--color-p-outline); border-radius: 14px; min-width: 0; }
+.statement-row-head { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.statement-row-title { flex: 1; min-width: 0; text-align: left; display: grid; min-height: 44px; align-content: center; }
+.statement-row-title strong { font-weight: 650; }
+.statement-amount { display: grid; justify-items: end; align-content: center; min-height: 44px; max-width: 46%; }
+.statement-row-body { margin-top: 8px; }
+.statement-row-body .phase-form-grid { margin-top: 8px; }
+.statement-page .statement-check { display: flex; align-items: center; gap: 9px; min-height: 44px; width: fit-content; cursor: pointer; }
+.statement-check span { min-width: 0; }
+.statement-metrics { display: grid; gap: 2px 14px; margin-top: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.statement-metrics > div { min-width: 0; padding-block: 6px; }
+.statement-metrics dt { color: var(--color-p-text-sub); font-size: 12px; }
+.statement-metrics dd { font-weight: 700; font-variant-numeric: tabular-nums; }
+.statement-editor textarea { resize: vertical; }
+.statement-links { display: grid; gap: 5px; margin-top: 8px; }
+.statement-link-option { text-align: start; padding: 8px 10px; background: var(--color-p-surface-high); border: 1px solid var(--color-p-outline); border-radius: 9px; min-height: 44px; }
+.statement-link-option[aria-pressed="true"] { border-color: var(--color-p-primary); }
+.statement-link-option small { display: block; margin-top: 2px; }
+.statement-bulk, .statement-history-line { padding-block: 8px; border-top: 1px solid var(--color-p-outline); margin-top: 8px; }
+.statement-history-line .phase-actions { margin-top: 6px; }
+.statement-page .statement-file { display: flex; align-items: center; gap: 7px; width: fit-content; margin-top: 12px; cursor: pointer; }
+.statement-file:focus-within { outline: 2px solid var(--color-p-primary); outline-offset: 3px; }
+.statement-file input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.statement-file:has(:disabled) { opacity: .55; cursor: default; }
+.statement-page .phase-save { margin-top: 10px; }
+@media (min-width: 650px) {
+  .statement-page .phase-form-grid { gap: 12px; }
+  .statement-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 380px) {
+  .statement-tabs button { padding-inline: 8px; }
+  .statement-page .phase-form-grid { grid-template-columns: minmax(0, 1fr); }
+}

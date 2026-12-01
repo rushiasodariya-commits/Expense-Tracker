@@ -10,6 +10,7 @@ import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { powerSync } from '../lib/powersync/db';
 import { isRefundablePosting, refreshLedger, type Posting } from '../lib/transactions';
 import { setSharedInbox, sharedInboxOwner, takeShare } from '../lib/shareInbox';
+import { statementImportEnabled } from '../lib/statements/availability';
 import { useUIStore } from '../stores/useUIStore';
 
 const blank = { amount: '', type: '' as Flow | '', merchant: '', day: '', time: '12:00', account: '', category: '', note: '', ref: '', method: '', refundId: '' };
@@ -158,6 +159,7 @@ export default function Automation() {
 
   return <div className="phase-page">
     <header className="phase-between"><h1>Payment import</h1><Link to="/accounts" className="phase-link">Accounts</Link></header>
+    {statementImportEnabled && <Link to="/statements" className="phase-card"><h2>Statement import</h2><p className="phase-muted">Import a bank statement or review the transaction inbox.</p></Link>}
     {masked ? <p className="phase-card">Show amounts to review and import payments.</p> : <>
       <section className="phase-card">
         <label>Bank or UPI message<textarea className="phase-field mt-2" value={message} maxLength={12000} rows={4} onChange={e => setMessage(e.target.value)} /></label>

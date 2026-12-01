@@ -23,7 +23,7 @@ export function allocateEqual(total: number, count: number) {
   return Array.from({ length: count }, (_, index) => base + (index < remaining ? 1 : 0));
 }
 
-const metadataPattern = /\[(split|payment-split|transfer|method|tag|refund|write-off|friend-paid|payable-repayment|merchant|payment-ref|reconcile|reversal-of|subscription|shared-personal|shared-refund|shared-cash|shared-settlement|saving-transfer):([^\]\r\n]+)\]/g;
+const metadataPattern = /\[(split|payment-split|transfer|method|tag|refund|write-off|friend-paid|payable-repayment|merchant|payment-ref|reconcile|reversal-of|subscription|shared-personal|shared-refund|shared-cash|shared-settlement|saving-transfer|stmt-batch|stmt-kind|stmt-fingerprint|stmt-ref|stmt-token|stmt-edited):([^\]\r\n]+)\]/g;
 const encodedFields = ['method', 'tag', 'merchant', 'reconcile'];
 
 export function readNote(note: string | null | undefined) {

@@ -23,7 +23,7 @@ export function PostingRow({ group, currency, onOpen }: { group: LogicalPosting;
   const row = group.representative;
   const transfer = group.type === 'Transfer';
   const friend = ['Settlement', 'Loan', 'Shared expense', 'Write-off'].includes(group.type);
-  const incoming = row.type === 'income';
+  const incoming = row.type === 'income' || row.type === 'transfer_in';
   const description = [...new Set(group.legs.map(leg => leg.account_name).filter(Boolean))].join(transfer ? ' → ' : ' + ');
   const method = readNote(row.note).fields.method?.[0];
   const tone = friend ? 'friend' : /food|snack/i.test(row.category_name ?? '') ? 'food' : /travel/i.test(row.category_name ?? '') ? 'travel' : '';
@@ -37,7 +37,7 @@ export function PostingRow({ group, currency, onOpen }: { group: LogicalPosting;
         <span className="phase-muted phase-tx-description">{[transfer || friend || group.type === 'Refund' ? group.type : row.category_name ?? group.type, method || description].filter(Boolean).join(' · ')}</span>
       </span>
       <span className={`phase-money ${incoming ? 'phase-positive' : ''}`}>
-        {masked ? '••••' : `${transfer ? '⇄ ' : incoming ? '+' : '−'}${formatCurrency(group.amount, currency, true)}`}
+        {masked ? '••••' : `${transfer && group.legs.length === 2 ? '⇄ ' : incoming ? '+' : '−'}${formatCurrency(group.amount, currency, true)}`}
       </span>
     </button>
   );

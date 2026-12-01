@@ -3,22 +3,27 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '../.multiuser-browser-qa/node_modules/playwright-core/index.mjs';
+import { checkStatementSync } from './statement-sync-flow.mjs';
 
-const root = new URL('../.inplace-app/', import.meta.url);
-const fixtures = new URL('../.inplace-csp-qa/', import.meta.url);
-const [headers, hud, oldWorker, model] = await Promise.all([
+const { chromium } = await import(new URL(process.env.EXPENSE_PLAYWRIGHT_MODULE ??
+  '../.multiuser-browser-qa/node_modules/playwright-core/index.mjs', import.meta.url));
+const statementTest = process.argv.includes('--statements');
+const root = new URL(process.env.EXPENSE_CSP_BUILD ?? '../.inplace-app/', import.meta.url);
+const fixtures = new URL(process.env.EXPENSE_CSP_FIXTURES ?? '../.inplace-csp-qa/', import.meta.url);
+const freshCache = process.env.EXPENSE_CSP_FRESH_CACHE === '1';
+const [headers, hud, baselineWorker, model] = await Promise.all([
   readFile(new URL('_headers', root), 'utf8'),
   readFile(new URL('netlify-hud.js', fixtures)),
-  readFile(new URL('previous-sw.js', fixtures)),
+  readFile(freshCache ? new URL('sw.js', root) : new URL('previous-sw.js', fixtures)),
   readFile(new URL('eng.traineddata.gz', fixtures)),
 ]);
+const oldWorker = freshCache ? baselineWorker.toString().replace(/-[0-9a-f]{16}(?=")/g, '') : baselineWorker;
 const policy = /^\s*Content-Security-Policy: (.+)$/m.exec(headers)?.[1].trim();
 assert.ok(policy);
 const connectSources = /connect-src 'self' ([^;]+)/.exec(policy)[1].split(' ');
 const [supabase, powerSync, , ocrModel] = connectSources;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+  '.webmanifest': 'application/manifest+json', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
 let enforce = false;
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname;
@@ -40,7 +45,7 @@ const server = createServer(async (request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const owner = '0c570e1d-9b51-4934-b095-a21302ee1b7b';
+const owner = '00000000-0000-4000-8000-000000000001';
 const expires = Math.floor(Date.now() / 1000) + 3600;
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const token = `${encode({ alg: 'HS256' })}.${encode({ sub: owner, exp: expires })}.fixture`;
@@ -53,6 +58,7 @@ const requests = { oauth: 0, exchange: 0, gate: 0, stream: 0, uploads: 0, model:
 const accountName = 'Synthetic CSP offline account';
 const unexpected = [];
 const errors = [];
+const captured = [];
 const mobile = process.argv.includes('--mobile');
 let offline = false;
 let browser;
@@ -121,7 +127,8 @@ try {
         assert.equal(request.headers().authorization, 'Bearer ' + token);
         const { request_id, changes } = request.postDataJSON();
         assert.match(request_id, /:\d+$/);
-        assert.ok(changes.some(change => change.table === 'accounts' &&
+        if (statementTest) captured.push(changes);
+        else assert.ok(changes.some(change => change.table === 'accounts' &&
           change.data.name === accountName && change.data.user_id === owner));
         return route.fulfill({ status: 204, headers: cors });
       }
@@ -152,6 +159,16 @@ try {
     if (process.env.EXPENSE_CSP_DEBUG === '1' && ['error', 'warning'].includes(message.type())) console.log(message.text());
   });
   page.setDefaultTimeout(20000);
+  if (statementTest) {
+    await checkStatementSync({ page, context, origin, accountName, owner, captured, errors, unexpected,
+      setOffline: value => { offline = value; }, setEnforced: value => { enforce = value; } });
+  } else await checkExistingApp(page, context);
+} finally {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+}
+
+async function checkExistingApp(page, context) {
   const signIn = page.getByRole('button', { name: 'Continue with Google' });
   const badge = page.frameLocator('iframe[title="Powered by Netlify"]').getByRole('button', { name: /Powered by Netlify/ });
   await page.goto(origin);
@@ -236,7 +253,4 @@ try {
   assert.deepEqual(unexpected, []);
   assert.deepEqual(errors, []);
   console.log(`CSP passed the ${mobile ? '390px touch' : 'desktop'} packaged app, real HUD suppression, OAuth PKCE fixture, SQLite WASM, PowerSync stream, cold OCR, offline upgrade and reconnect upload, plus blocked inline script and external fetch.`);
-} finally {
-  await browser?.close();
-  await new Promise(resolve => server.close(resolve));
 }

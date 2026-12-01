@@ -31,7 +31,8 @@ export function MonthlyFlow({ report, period, cash, money }: { report: Report; p
   if (!expanded) for (let month = first > recent ? first : recent; month <= last; month = reportMonth(month, 1)) months.push(month);
   const rows = months.map(month => {
     const data = mapped.get(month);
-    return { month, received: (cash ? data?.cashIn : data?.income) ?? 0, spent: (cash ? data?.cashOut : data?.spend) ?? 0 };
+    return { month, received: data ? cash ? data.cashIn + data.transferIn : data.income : 0,
+      spent: data ? cash ? data.cashOut + data.transferOut : data.spend : 0 };
   });
   const maximum = rows.reduce((largest, row) => Math.max(largest, Math.abs(row.received), Math.abs(row.spent)), 1);
   const incoming = cash ? 'Cash received' : 'Earned income';

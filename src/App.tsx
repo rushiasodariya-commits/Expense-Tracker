@@ -11,6 +11,7 @@ import { useOwnerPreferences, useOwnerStore } from './lib/ownerPreferences';
 import { browserWorkspaceOwner, demoOwnerId, isDemo, isMultiuser, uiSettingsKey } from './lib/owner';
 import { moveToTrash, refreshLedger, restoreTrash } from './lib/transactions';
 import { setSharedInbox, sharedInboxOwner } from './lib/shareInbox';
+import { statementImportEnabled } from './lib/statements/availability';
 import QuickEntry from './components/QuickEntry';
 import PrivacyLock from './components/PrivacyLock';
 
@@ -21,6 +22,7 @@ const Accounts = lazy(() => import('./pages/Accounts'));
 const History = lazy(() => import('./pages/History'));
 const Friends = lazy(() => import('./pages/Friends'));
 const Automation = lazy(() => import('./pages/Automation'));
+const StatementImport = statementImportEnabled ? lazy(() => import('./pages/StatementImport')) : null;
 const Reconciliation = lazy(() => import('./pages/Reconciliation'));
 const Subscriptions = lazy(() => import('./pages/Subscriptions'));
 const Trips = lazy(() => import('./pages/Trips'));
@@ -101,6 +103,7 @@ function Workspace() {
               <Route path="/accounts" element={<Accounts />} />
               <Route path="/friends" element={<Friends />} />
               <Route path="/automation" element={<Automation />} />
+              {StatementImport && <Route path="/statements" element={<StatementImport />} />}
               <Route path="/reconciliation" element={<Reconciliation />} />
               <Route path="/subscriptions" element={<Subscriptions />} />
               <Route path="/trips" element={<Trips />} />

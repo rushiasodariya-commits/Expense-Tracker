@@ -7,6 +7,7 @@ import { bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, typ
 import { localDate, parseMinorUnits, PERSONAL_INCOME, PERSONAL_SPEND, readNote, SIGNED_SPEND } from '../lib/ledger';
 import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { useUIStore } from '../stores/useUIStore';
+import { statementImportEnabled } from '../lib/statements/availability';
 import { formatCurrency } from '../lib/utils';
 import { PostingRow } from '../components/PhaseUI';
 import TransactionDetail from '../components/TransactionDetail';
@@ -19,6 +20,8 @@ const noFilters = {
 type Filters = typeof noFilters;
 const groupFilters = ['Transfer', 'Payment split', 'Shared expense', 'Single'];
 const types = ['Expense', 'Income', 'Transfer', 'Settlement', 'Refund', 'Shared expense', 'Loan', 'Write-off', 'Adjustment'];
+const statementTypes = ['Unresolved', 'Reimbursement', 'Reversal', 'Savings movement', 'Investment movement',
+  'Money lent', 'Money borrowed', 'Loan repayment', 'Verification', 'Gift'];
 const PAGE_SIZE = 35;
 
 function readFilters(owner: string): Filters {
@@ -50,7 +53,10 @@ function matches(group: LogicalPosting, filters: Filters) {
   const kind = group.id.startsWith('payment:') ? 'Payment split' : group.id.startsWith('shared:') || group.id.startsWith('planning:') ? 'Shared expense'
     : group.type === 'Transfer' ? 'Transfer' : 'Single';
   if (filters.group && kind !== filters.group) return false;
-  return group.legs.some(row => compareText(readNote(row.note).text, filters.note))
+  return group.legs.some(row => {
+    const { text, fields } = readNote(row.note);
+    return compareText(text, filters.note) || compareText(fields.merchant?.join(' '), filters.note);
+  })
     && group.legs.some(row => !filters.account || row.account_id === filters.account)
     && group.legs.some(row => !filters.category || row.category_id === filters.category)
     && group.legs.some(row => compareText(row.friend, filters.friend))
@@ -145,6 +151,7 @@ export default function History() {
 
   return <div className="phase-page phase-history">
     <header className="phase-between"><h1>History</h1><div className="phase-actions">
+      {statementImportEnabled && <Link className="phase-chip" to="/statements?view=inbox">Import inbox</Link>}
       <Link className="phase-chip" to="/calendar">Calendar</Link><button className="phase-chip" onClick={() => setShowTrash(!showTrash)}>{showTrash ? 'Transactions' : 'Trash'}</button>
     </div></header>
     {day && <p className="phase-muted">Showing transactions for {day}</p>}
@@ -161,7 +168,8 @@ export default function History() {
             {input('from', 'From date', 'date')}{input('to', 'Through date', 'date')}
             {select('category', 'Category', [['', 'Any category'], ...categories.map(row => [row.id, row.name] as [string, string])])}
             {select('account', 'Account', [['', 'Any account'], ...accounts.map(row => [row.id, row.name] as [string, string])])}
-            {select('type', 'Type', [['', 'Any type'], ...types.map(type => [type, type] as [string, string])])}
+            {select('type', 'Type', [['', 'Any type'], ...(statementImportEnabled ? [...types, ...statementTypes] : types)
+              .map(type => [type, type] as [string, string])])}
             {select('group', 'Group', [['', 'Any group'], ...groupFilters.map(type => [type, type] as [string, string])])}
             {input('friend', 'Friend')}{input('tag', 'Tag')}{input('method', 'Payment method')}
           </div>

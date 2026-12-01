@@ -13,6 +13,8 @@ npm.cmd run demo
 
 Open [http://127.0.0.1:5173/](http://127.0.0.1:5173/) and tap **+** for Quick Entry or a category on Home. On Windows, `Start-Expense-Tracker.cmd` also starts the demo. The demo ignores environment files and uses its own local database. The installed dependencies can be reused when `node_modules` is already present.
 
+Try **Accounts → Payment import → Statement import** with a synthetic CSV, XLS, XLSX or text PDF. See [Statement import](docs/STATEMENT_IMPORT.md) for the review workflow and release gate.
+
 Open **Insights → Reports** to choose a reporting period, compare personal spending and cash flow, explore the heatmap, or download a CSV. Use **Accounts → Home widgets** to show, hide, or reorder optional cards. Category colors and settings are saved per workspace on the device.
 
 ## Checks and local production preview

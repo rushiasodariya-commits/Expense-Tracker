@@ -54,7 +54,7 @@ if (inplace) {
     'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz']);
   const revision = createHash('sha256').update(headers).digest('hex').slice(0, 16);
   const refreshed = [...worker.matchAll(/url:"([^"]+)",revision:"[^"]*-([a-f0-9]{16})"/g)];
-  for (const name of precache.filter(name => /\.(?:html|js)$/.test(name))) {
+  for (const name of precache.filter(name => /\.(?:html|js|mjs)$/.test(name))) {
     assert.ok(refreshed.some(([, url, digest]) => name === url && digest === revision),
       'Offline document or JavaScript cache did not incorporate the policy revision');
   }

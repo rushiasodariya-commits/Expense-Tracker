@@ -263,10 +263,13 @@ export async function restoreBackup(owner: string, backup: Backup, expected: Awa
       const ordered = table === 'transactions' ? [...rows].sort((a, b) =>
         Number(Boolean(readNote(String(a.note ?? '')).fields.refund)) - Number(Boolean(readNote(String(b.note ?? '')).fields.refund))) : rows;
       for (const row of ordered) {
-        const refund = table === 'transactions' ? readNote(String(row.note ?? '')).fields.refund?.[0] : undefined;
+        const noteFields = table === 'transactions' ? readNote(String(row.note ?? '')).fields : {};
+        const refund = noteFields.refund?.[0];
         if (refund) {
           if (row.type !== 'income' || row.debt_id) throw new Error('The backup contains an invalid refund.');
-          const source = await resolveRefundSource(tx, owner, refund, Number(row.amount_cents), String(row.occurred_at), row.account_id as string | null);
+          const crossAccount = noteFields['stmt-batch'] && noteFields['stmt-kind']?.[0] === 'reimbursement';
+          const source = await resolveRefundSource(tx, owner, refund, Number(row.amount_cents), String(row.occurred_at),
+            crossAccount ? undefined : row.account_id as string | null);
           if (row.category_id !== source.category_id) throw new Error('A refund category conflicts with its original expense in this workspace.');
         }
         const keys = Object.keys(row);
@@ -297,9 +300,9 @@ export async function ledgerCsv(owner: string) {
   return [['Timestamp', 'Amount', 'Type', 'Account', 'Category', 'Note', 'Payment method', 'Tags', 'Transaction ID', 'Personal spending', 'Earned income', 'Account cash change'],
     ...rows.map(row => {
       const { text, fields } = readNote(row.note);
-      const kind = fields.reconcile ? 'adjustment' : fields.refund || fields['shared-refund'] ? 'refund'
+      const kind = fields['stmt-kind']?.[0] ?? (fields.reconcile ? 'adjustment' : fields.refund || fields['shared-refund'] ? 'refund'
         : fields['shared-settlement'] ? 'settlement' : fields['shared-personal'] || fields['shared-cash'] || fields.split || fields['friend-paid'] ? 'shared'
-        : row.friend ? row.type === 'expense' ? 'loan' : 'settlement' : row.type;
+        : row.friend ? row.type === 'expense' ? 'loan' : 'settlement' : row.type);
       const amount = (row.type === 'expense' || row.type === 'transfer_out' ? -1 : 1) * row.amount_cents / 100;
       return [row.occurred_at, amount, kind, row.account_name, row.category_name, text, fields.method?.join('; '), fields.tag?.join('; '), row.id, row.spend/100, row.earned/100, row.cash/100];
     })].map(row => row.map(csvCell).join(',')).join('\r\n');

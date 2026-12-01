@@ -64,15 +64,28 @@ export default function FinancialReports() {
         <h2>{cash ? 'Account cash movement' : 'Period totals'}</h2>
         {cash ? <>
           <MoneyLines money={money} rows={[
-            ['Cash received', report.totals.cashIn], ['Cash paid', report.totals.cashOut], ['Adjustments', report.totals.adjustments],
-            ['Internal transfers in', report.totals.transferIn], ['Internal transfers out', report.totals.transferOut],
+            ['Total incoming cash movements', report.totals.cashIn + report.totals.transferIn],
+            ['Total outgoing cash movements', report.totals.cashOut + report.totals.transferOut],
+            ['Other cash received', report.totals.cashIn], ['Other cash paid', report.totals.cashOut],
+            ['Transfers and neutral cash in', report.totals.transferIn], ['Transfers and neutral cash out', report.totals.transferOut],
+            ['Adjustments', report.totals.adjustments],
             ['Account cash change', accountCashChange(report.totals)],
           ]} />
-          <p className="phase-muted mt-2">Includes recorded cash for all accounts. Internal transfers and reconciliation adjustments have their own rows.</p>
+          {!!(report.breakdown.savingsAndInvestmentsIn || report.breakdown.savingsAndInvestmentsOut ||
+             report.breakdown.unresolvedIn || report.breakdown.unresolvedOut) && <details className="mt-2">
+            <summary>Statement movements included above</summary>
+            <MoneyLines money={money} rows={[
+              ['Savings and investments in', report.breakdown.savingsAndInvestmentsIn],
+              ['Savings and investments out', report.breakdown.savingsAndInvestmentsOut],
+              ['Unresolved cash in', report.breakdown.unresolvedIn], ['Unresolved cash out', report.breakdown.unresolvedOut],
+            ]} />
+          </details>}
         </> : <>
           <MoneyLines money={money} rows={[
+            ['Gross expenses', report.breakdown.grossExpenses], ['Expense credits', report.breakdown.creditsAgainstExpenses],
             ['Personal spending', report.totals.spend], ['Earned income', report.totals.income], ['Daily spending average', report.dailyAverage ?? 0],
           ]} />
+          {!!report.breakdown.reimbursements && <p className="phase-muted mt-2">Expense credits include {money(report.breakdown.reimbursements)} in reimbursements.</p>}
           <p className="phase-muted mt-2">Average uses all {report.numberOfDays} calendar days in this period, including days with no spending.</p>
         </>}
       </section>
