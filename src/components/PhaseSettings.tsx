@@ -69,7 +69,6 @@ export default function PhaseSettings() {
         </select></label>
       </div>
       <div className="phase-actions">
-        <button type="button" className="phase-chip" aria-pressed={prefs.masked} onClick={() => update({ masked: !prefs.masked })}>Hide amounts</button>
         {'vibrate' in navigator && <button type="button" className="phase-chip" aria-pressed={prefs.haptics} onClick={() => update({ haptics: !prefs.haptics })}>Keypad haptics</button>}
       </div>
       <form className="phase-list-line mt-2" onSubmit={event => { event.preventDefault(); void togglePin(); }}>
@@ -105,7 +104,7 @@ export default function PhaseSettings() {
       </div>
       {editing && <form className="phase-form-grid mt-3" onSubmit={event => { event.preventDefault(); saveFavorite(); }}>
         <label>Label<input className="phase-field" required maxLength={40} value={favorite.label} onChange={event => setFavorite({ ...favorite, label: event.target.value })} /></label>
-        {!prefs.masked && <label>Amount (optional)<input className="phase-field" inputMode="decimal" maxLength={13} value={favorite.amount} onChange={event => setFavorite({ ...favorite, amount: event.target.value })} /></label>}
+        <label>Amount (optional)<input className="phase-field" inputMode="decimal" maxLength={13} value={favorite.amount} onChange={event => setFavorite({ ...favorite, amount: event.target.value })} /></label>
         <label>Category<select className="phase-field" required value={favorite.categoryId} onChange={event => setFavorite({ ...favorite, categoryId: event.target.value })}>
           <option value="">Choose category</option>{categories.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
         <label>Account<select className="phase-field" value={favorite.accountId} onChange={event => setFavorite({ ...favorite, accountId: event.target.value })}>

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAccounts, useBudgets, useCategories } from '../lib/hooks/queries';
 import { useAccountBalance, useBudgetMetrics, useMonthlyCashflow, useTotalLiquid } from '../lib/hooks/useMetrics';
 import { useUIStore } from '../stores/useUIStore';
-import { homeWidgets, useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
+import { homeWidgets, useOwnerPreferences } from '../lib/ownerPreferences';
 import { formatCurrency } from '../lib/utils';
 import { budgetStatus, ledgerTimezone } from '../lib/ledger';
 import { CategoryIcon, PostingRow } from '../components/PhaseUI';
@@ -19,24 +19,21 @@ const SavingsWidget = lazy(() => import('../components/SavingsWidget'));
 
 function BudgetCard({ id, title }: { id: string | null; title: string }) {
   const metrics = useBudgetMetrics(id);
-  const { masked } = useOwnerPreferences();
   const currency = useUIStore(state => state.currency);
   const { target, spent, safeToSpend } = metrics.data ?? { target: 0, spent: 0, safeToSpend: 0 };
   const { percent, fill, tone } = budgetStatus(spent, target);
   return (
     <Link to="/accounts?panel=budgets" className="phase-card phase-budget">
       <div className="phase-between"><h2>{title}</h2>
-        {!masked && percent !== null && <span className="phase-muted">{Number(percent.toFixed(1))}% used</span>}
+        {percent !== null && <span className="phase-muted">{Number(percent.toFixed(1))}% used</span>}
       </div>
       {!id ? <p className="phase-muted">Set a monthly budget</p> : metrics.isPending ? <p className="phase-muted">Loading budget…</p>
         : metrics.isError ? <p className="phase-muted">Could not load budget</p> : <>
-          <p className={`phase-money phase-budget-amount ${tone === 'over' && !masked ? 'phase-negative' : ''}`}>
-            {formatCurrency(masked ? 0 : Math.abs(safeToSpend), currency, true)} <span className="phase-muted">{!masked && safeToSpend < 0 ? 'over budget' : 'remaining'}</span>
+          <p className={`phase-money phase-budget-amount ${tone === 'over' ? 'phase-negative' : ''}`}>
+            {formatCurrency(Math.abs(safeToSpend), currency, true)} <span className="phase-muted">{safeToSpend < 0 ? 'over budget' : 'remaining'}</span>
           </p>
-          {!masked && <>
-            <div className={`phase-progress ${tone}`} role="meter" aria-label="Budget used" aria-valuenow={fill} aria-valuemin={0} aria-valuemax={100}><span style={{ width: fill + '%' }} /></div>
-            <p className="phase-muted">{formatCurrency(spent, currency, true)} spent of {formatCurrency(target, currency, true)}{target <= 0 ? ' · Set a positive target' : tone === 'over' ? ' · Limit reached' : ''}</p>
-          </>}
+          <div className={`phase-progress ${tone}`} role="meter" aria-label="Budget used" aria-valuenow={fill} aria-valuemin={0} aria-valuemax={100}><span style={{ width: fill + '%' }} /></div>
+          <p className="phase-muted">{formatCurrency(spent, currency, true)} spent of {formatCurrency(target, currency, true)}{target <= 0 ? ' · Set a positive target' : tone === 'over' ? ' · Limit reached' : ''}</p>
         </>}
     </Link>
   );
@@ -57,10 +54,9 @@ export default function Dashboard() {
   const month = useMonthlyCashflow();
   const friends = useFriends();
   const preferences = useOwnerPreferences();
-  const { masked } = preferences;
   const widgets = homeWidgets(preferences);
-  const update = useOwnerStore(state => state.update);
   const { currency, openQuickEntry } = useUIStore();
+  const [showBalance, setShowBalance] = useState(false);
   const [detail, setDetail] = useState<LogicalPosting | null>(null);
   const now = new Date();
   const amount = (value: number | undefined, compact = true) => value === undefined ? '—' : formatCurrency(value, currency, compact);
@@ -77,23 +73,25 @@ export default function Dashboard() {
           </div>
           <h1>Expense Tracker</h1>
         </div>
-        <button type="button" className="phase-icon-button" aria-label={masked ? 'Show amounts' : 'Hide amounts'} aria-pressed={masked} onClick={() => update({ masked: !masked })}>
-          {masked ? <EyeOff size={21} aria-hidden="true" /> : <Eye size={21} aria-hidden="true" />}
-        </button>
         <Link className="phase-icon-button" to="/accounts" aria-label="Settings"><Settings size={21} aria-hidden="true" /></Link>
       </header>
       <div className="phase-dashboard-grid">
         <div>
-          <Link className="phase-card phase-hero" to="/accounts?panel=balances">
-            <p className="phase-muted">Total available balance</p>
-            <p className="phase-money phase-total">{amount(balance.data, false)}</p>
+          <div className="phase-card phase-hero">
+            <Link className="phase-muted phase-hero-link" to="/accounts?panel=balances" aria-label="View account balances">Total available balance</Link>
+            <div className="phase-total-row">
+              <p id="total-balance" className="phase-money phase-total">{showBalance ? amount(balance.data, false) : '₹••••••'}</p>
+              <button type="button" className="phase-balance-toggle" aria-label={showBalance ? 'Hide total balance' : 'Show total balance'} aria-controls="total-balance" onClick={() => setShowBalance(visible => !visible)}>
+                {showBalance ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+              </button>
+            </div>
             <hr />
             <div className="phase-two">
               <div><p className="phase-muted">Monthly income</p><p className="phase-money phase-positive">{amount(month.data?.income)}</p></div>
               <div><p className="phase-muted">Monthly expenses</p><p className="phase-money phase-negative">{amount(month.data?.expense)}</p></div>
             </div>
             {(balance.isError || month.isError) && <p className="phase-muted">Could not load totals</p>}
-          </Link>
+          </div>
           <BudgetCard id={primary?.id ?? null} title={now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, month: 'long' }) + ' budget'} />
           <section className="phase-two phase-friend-cards" aria-label="Friends balances">
             {[true, false].map(receivable => {

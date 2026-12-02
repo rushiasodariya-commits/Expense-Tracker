@@ -53,7 +53,7 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
   if (knownCategory && !categoryTiles.includes(knownCategory)) categoryTiles[categoryTiles.length - 1] = knownCategory;
 
   const amount = parseMinorUnits(draft.amount);
-  const visibleAmount = preferences.masked ? '••••' : `${currency}${draft.amount}`;
+  const visibleAmount = `${currency}${draft.amount}`;
   const saveLabel = amount ? formatCurrency(amount, currency, true) : visibleAmount;
   const merchants = new Map<string, number>();
   for (const note of recent.data?.merchantSuggestions ?? []) {
@@ -170,7 +170,6 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
             </button>
             <div className="phase-entry-footer">
               <button type="button" className="phase-link" disabled={busy} onClick={() => { update({ draft: undefined }); closeQuickEntry(); }}>Discard draft</button>
-              {preferences.masked && <button type="button" className="phase-link" onClick={() => update({ masked: false })}>Show amounts</button>}
             </div>
             <details className="text-center">
               <summary className="phase-link">{draft.method ? 'Payment method · ' + draft.method : 'Add payment method'}</summary>

@@ -60,13 +60,22 @@ export const useOwnerStore = create<PreferenceStore>()(persist(set => ({
   entries: {},
   setOwner: owner => set({ owner }),
   update: changes => set(state => state.owner ? ({
-    entries: { ...state.entries, [state.owner]: { ...preferenceDefaults, ...state.entries[state.owner], ...changes } },
+    entries: { ...state.entries, [state.owner]: { ...preferenceDefaults, ...state.entries[state.owner], ...changes, masked: false } },
   }) : state),
 }), {
   name: useLegacyWorkspace || isRehearsal ? 'expense-rehearsal-preferences' :
     isMultiuser ? `expense-multiuser-preferences-${browserWorkspaceOwner ?? 'guest'}` :
     isDemo ? 'expense-demo-preferences' : 'expense-owner-preferences',
   partialize: state => ({ entries: state.entries }),
+  merge: (persisted, current) => {
+    const entries = (persisted as Partial<PreferenceStore> | undefined)?.entries ?? {};
+    return {
+      ...current,
+      // Version 1 and 2 backups still carry the former display setting.
+      entries: Object.fromEntries(Object.entries(entries).map(([owner, preferences]) =>
+        [owner, { ...preferences, masked: false }])),
+    };
+  },
 }));
 
 export function useOwnerPreferences() {

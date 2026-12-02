@@ -67,7 +67,6 @@ function Feedback() {
 function Workspace() {
   const preferences = useOwnerPreferences();
   const { accentColor, isExpenseModalOpen, setExpenseModalOpen, quickRequest } = useUIStore();
-  const update = useOwnerStore(state => state.update);
   useEffect(() => {
     const system = window.matchMedia('(prefers-color-scheme: light)');
     const updateTheme = () => {
@@ -114,7 +113,6 @@ function Workspace() {
           </Suspense>
         </main>
         <Navigation />
-        {preferences.masked && <button className="phase-unmask phase-chip" onClick={() => update({ masked: false })}>Show amounts</button>}
         <Suspense fallback={null}>
           {!isDemo && <TutorialModal />}
           {isExpenseModalOpen && <AddExpenseModal open onOpenChange={setExpenseModalOpen} />}
