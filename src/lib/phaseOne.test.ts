@@ -8,7 +8,7 @@ import { homeWidgets, preferenceDefaults, useOwnerStore } from './ownerPreferenc
 import { annualEquivalent, findDuplicate, nextOccurrence, normalizeMerchant, parseCsvAmount, parseCsvDate, parseMessage, validDay } from './automation';
 import { buildPayment, confirmImports, duplicateFor, paySubscription, postAdjustment, reconciliationPreview, reverseAdjustment, saveSubscription, subscriptionStatus, type Subscription } from './automationStore';
 import { parseReceiptText } from './ocr/receiptScanner';
-import { getRangeWindow } from './hooks/useAnalyticsData';
+import { getRangeWindow } from './analyticsRange';
 import { phaseThreeFields } from './phaseThreeSchema';
 import { calculateShares, SELF } from './sharedMath';
 import { adjustSavings, assignBillEvent, eventDetail, friendLedger, linkExistingExpense, linkLegacyDebt, refundShared, reverseSettlement, saveEvent, saveFriend, saveGoal, saveSharedBill, settleShared, undoSavings } from './planning/store';
@@ -289,8 +289,8 @@ describe('money, dates and metadata', () => {
     expect(weightedBudgetAmount(1, 0.5)).toBe(1);
     expect(weightedBudgetAmount(1 + 1 - 2, 0.5)).toBe(0);
     const date = new Date('2025-08-31T16:00:00Z');
-    for (const range of ['7d', '30d', '3m', '6m'] as const) {
-      expect(+new Date(getRangeWindow(range, 0, date).startUtc) - +new Date(getRangeWindow(range, 1, date).endUtc)).toBe(1);
+    for (const range of ['7d', 'month', '3m', '6m'] as const) {
+      expect(getRangeWindow(range, 0, date).startUtc).toBe(getRangeWindow(range, 1, date).endUtc);
     }
   });
   it('accepts positive decimal paise and rejects invalid input and overflow', () => {

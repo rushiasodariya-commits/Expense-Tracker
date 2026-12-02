@@ -1,5 +1,6 @@
 import { createElement, useState } from 'react';
-import { useCategorySpend, useDailySpend, useWeeklySpend, type DateRange, getRangeWindow } from '../lib/hooks/useAnalyticsData';
+import { useCategorySpend, useSpendTrends, useLedgerToday } from '../lib/hooks/useAnalyticsData';
+import { defaultDateRange, formatRangeWindow, getRangeWindow, type DateRange } from '../lib/analyticsRange';
 import { useTransactions } from '../lib/hooks/queries';
 import AnnotatedDonutChart from '../components/charts/AnnotatedDonutChart';
 import DetailedAreaChart from '../components/charts/DetailedAreaChart';
@@ -7,15 +8,14 @@ import BarGroupChart from '../components/charts/BarGroupChart';
 import TreemapChart from '../components/charts/TreemapChart';
 import { useUIStore } from '../stores/useUIStore';
 import { formatCurrency, cleanTransactionNote } from '../lib/utils';
-import { readNote } from '../lib/ledger';
-import { useOwnerPreferences } from '../lib/ownerPreferences';
+import { ledgerTimezone, readNote } from '../lib/ledger';
 import { Link } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, ArrowLeftRight, ReceiptText } from 'lucide-react';
 import { getCategoryIcon } from '../lib/constants';
 
 const RANGES: { label: string; value: DateRange }[] = [
   { label: '7D', value: '7d' },
-  { label: '30D', value: '30d' },
+  { label: 'This Month', value: 'month' },
   { label: '3M', value: '3m' },
   { label: '6M', value: '6m' },
   { label: 'All', value: 'all' },
@@ -23,7 +23,7 @@ const RANGES: { label: string; value: DateRange }[] = [
 
 function RangePicker({ value, onChange }: { value: DateRange; onChange: (r: DateRange) => void }) {
   return (
-    <div className="flex gap-1 bg-p-surface rounded-2xl p-1 border border-p-outline">
+    <div className="flex flex-wrap gap-1 bg-p-surface rounded-2xl p-1 border border-p-outline" role="group" aria-label="Date range">
       {RANGES.map(r => (
         <button
           key={r.value}
@@ -42,8 +42,9 @@ function RangePicker({ value, onChange }: { value: DateRange; onChange: (r: Date
   );
 }
 
-function TransactionRow({ tx, currency }: { tx: any; currency: string }) {
-  const { masked } = useOwnerPreferences();
+type AnalyticTransaction = NonNullable<ReturnType<typeof useTransactions>['data']>[number];
+
+function TransactionRow({ tx, currency }: { tx: AnalyticTransaction; currency: string }) {
   const { setEditingTransactionId, setExpenseModalOpen } = useUIStore();
   const fields = readNote(tx.note).fields;
   const planningRoute = fields['saving-transfer'] ? '/savings'
@@ -75,7 +76,7 @@ function TransactionRow({ tx, currency }: { tx: any; currency: string }) {
             )}
           </div>
           <div className="text-xs text-p-text-dim mt-0.5">
-            {new Date(tx.occurred_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+            {new Date(tx.occurred_at ?? '').toLocaleDateString('en-US', { timeZone: ledgerTimezone, month: 'short', day: 'numeric', year: 'numeric' })}
             {tx.category_name && <> · {tx.category_name}</>}
             {tx.account_name && <> · {tx.account_name}</>}
           </div>
@@ -84,7 +85,7 @@ function TransactionRow({ tx, currency }: { tx: any; currency: string }) {
       <span className={`font-semibold text-sm mono-num ${
         tx.type === 'expense' ? 'text-p-text' : isTransfer ? 'text-p-text-sub' : 'text-p-mint'
       }`}>
-        {!masked && (tx.type === 'expense' ? '−' : isTransfer ? '⇄' : '+')}{formatCurrency(tx.amount_cents, currency).replace('-', '')}
+        {tx.type === 'expense' ? '−' : isTransfer ? '⇄' : '+'}{formatCurrency(tx.amount_cents ?? 0, currency).replace('-', '')}
       </span>
   </>;
   return planningRoute ? <Link className={className} to={planningRoute}>{contents}</Link>
@@ -92,11 +93,12 @@ function TransactionRow({ tx, currency }: { tx: any; currency: string }) {
 }
 
 export default function AnalyticsDetail() {
-  const { masked } = useOwnerPreferences();
-  const [range, setRange] = useState<DateRange>('30d');
+  const [range, setRange] = useState<DateRange>(defaultDateRange);
   const [tab, setTab] = useState<'charts' | 'transactions'>('charts');
   const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
   const [offset, setOffset] = useState(0);
+  const today = useLedgerToday();
+  const period = getRangeWindow(range, offset, today);
 
   const handleRangeChange = (r: DateRange) => {
     setRange(r);
@@ -104,17 +106,14 @@ export default function AnalyticsDetail() {
   };
 
   const { currency } = useUIStore();
-  const { data: categoryData, isLoading: catLoading } = useCategorySpend(range, offset);
+  const { data: categoryData, isLoading: catLoading } = useCategorySpend(period, tab === 'charts');
   const positiveCategories = categoryData?.filter(category => category.total > 0) ?? [];
   const refundsExceedingSpending = categoryData?.filter(category => category.total < 0) ?? [];
-  const { data: dailyData, isLoading: dailyLoading } = useDailySpend(range, offset);
-  const { data: weeklyData, isLoading: weeklyLoading } = useWeeklySpend(range, offset);
-  const { data: allTxs, isLoading: txsLoading } = useTransactions();
+  const { data: trends, isLoading: trendsLoading } = useSpendTrends(period, tab === 'charts');
+  const { data: allTxs, isLoading: txsLoading } = useTransactions(period);
 
-  const { start, end } = getRangeWindow(range, offset);
-
-  const visibleTxs = allTxs?.filter((tx: any) => !readNote(tx.note).fields['shared-cash']) ?? [];
-  const filteredTxs = visibleTxs.filter((tx: any) => {
+  const visibleTxs = allTxs?.filter(tx => !readNote(tx.note).fields['shared-cash']) ?? [];
+  const filteredTxs = visibleTxs.filter(tx => {
     const fields = readNote(tx.note).fields;
     if (txFilter === 'all') return true;
     if (fields['shared-settlement']) return false;
@@ -145,37 +144,34 @@ export default function AnalyticsDetail() {
         </button>
       </div>
 
-      {masked ? <div className="phase-card"><p>Amounts hidden.</p><Link className="phase-link" to="/history">Open History</Link></div> : tab === 'charts' ? (
-        <div className="chart-grid">
-          {/* Global range picker */}
-          <div className="chart-controls">
-            <RangePicker value={range} onChange={handleRangeChange} />
-            {range !== 'all' && (
-              <div className="flex items-center justify-between bg-p-surface rounded-2xl p-2 border border-p-outline">
-                <button
-                  aria-label="Previous period"
-                  onClick={() => setOffset(o => o + 1)}
-                  className="p-2 rounded-xl text-p-text-sub hover:text-p-text hover:bg-p-surface-high transition-colors"
-                >
-                  <ChevronLeft size={20} />
-                </button>
-                <span className="text-sm font-semibold tracking-wide text-p-text-sub">
-                  {new Date(start).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                  {' - '}
-                  {new Date(end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                </span>
-                <button
-                  onClick={() => setOffset(o => Math.max(0, o - 1))}
-                  aria-label="Next period"
-                  disabled={offset === 0}
-                  className={`p-2 rounded-xl transition-colors ${offset === 0 ? 'text-p-outline cursor-not-allowed' : 'text-p-text-sub hover:text-p-text hover:bg-p-surface-high'}`}
-                >
-                  <ChevronRight size={20} />
-                </button>
-              </div>
-            )}
+      <div className="chart-controls mb-4">
+        <RangePicker value={range} onChange={handleRangeChange} />
+        {range !== 'all' && (
+          <div className="flex items-center justify-between bg-p-surface rounded-2xl p-2 border border-p-outline">
+            <button
+              type="button" aria-label="Previous period"
+              onClick={() => setOffset(o => o + 1)}
+              className="p-2 rounded-xl text-p-text-sub hover:text-p-text hover:bg-p-surface-high transition-colors"
+            >
+              <ChevronLeft size={20} aria-hidden="true" />
+            </button>
+            <span role="status" className="text-sm font-semibold tracking-wide text-p-text-sub text-center">
+              {formatRangeWindow(range, period)}
+            </span>
+            <button
+              type="button" aria-label="Next period"
+              onClick={() => setOffset(o => Math.max(0, o - 1))}
+              disabled={offset === 0}
+              className={`p-2 rounded-xl transition-colors ${offset === 0 ? 'text-p-outline cursor-not-allowed' : 'text-p-text-sub hover:text-p-text hover:bg-p-surface-high'}`}
+            >
+              <ChevronRight size={20} aria-hidden="true" />
+            </button>
           </div>
+        )}
+      </div>
 
+      {tab === 'charts' ? (
+        <div className="chart-grid">
           {/* Annotated Donut */}
           <div className="p-card p-6 border border-p-outline">
             <p className="chart-title">By Category</p>
@@ -187,17 +183,17 @@ export default function AnalyticsDetail() {
           {/* Detailed Area Chart */}
           <div className="p-card p-6 border border-p-outline">
             <p className="chart-title">Daily Trend</p>
-            {dailyLoading
+            {trendsLoading
               ? <div className="h-72 animate-pulse bg-p-surface-high rounded-2xl mt-2" />
-              : <DetailedAreaChart data={dailyData?.data || []} keys={dailyData?.categories || []} />}
+              : <DetailedAreaChart data={trends?.daily ?? []} keys={trends?.categories ?? []} />}
           </div>
 
           {/* Grouped Bar Chart */}
           <div className="p-card p-6 border border-p-outline">
             <p className="chart-title">Weekly Breakdown</p>
-            {weeklyLoading
+            {trendsLoading
               ? <div className="h-64 animate-pulse bg-p-surface-high rounded-2xl mt-2" />
-              : <BarGroupChart data={weeklyData?.data || []} keys={weeklyData?.categories || []} />}
+              : <BarGroupChart data={trends?.weekly ?? []} keys={trends?.categories ?? []} />}
           </div>
 
           {/* Treemap Breakdown */}
@@ -209,10 +205,11 @@ export default function AnalyticsDetail() {
       ) : (
         <div className="flex flex-col gap-3">
           {/* Type filter */}
-          <div className="flex gap-1 bg-p-surface rounded-2xl p-1 border border-p-outline">
+          <div className="flex gap-1 bg-p-surface rounded-2xl p-1 border border-p-outline" role="group" aria-label="Transaction type">
             {(['all', 'expense', 'income'] as const).map(f => (
               <button
                 key={f}
+                aria-pressed={txFilter === f}
                 onClick={() => setTxFilter(f)}
                 className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition-all capitalize ${
                   txFilter === f ? 'bg-p-primary text-[#1e1040]' : 'text-p-text-sub hover:text-p-text'
@@ -233,7 +230,7 @@ export default function AnalyticsDetail() {
                 <p className="text-sm">No transactions found</p>
               </div>
             ) : (
-              filteredTxs.map((tx: any) => (
+              filteredTxs.map(tx => (
                 <TransactionRow key={tx.id} tx={tx} currency={currency} />
               ))
             )}
