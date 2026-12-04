@@ -77,9 +77,9 @@ export default function CategoryManager({ open, onClose }: { open: boolean; onCl
     <Dialog.Root open={open} onOpenChange={v => !v && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm animate-in fade-in" />
-        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet p-6 pb-10 max-h-[90vh] overflow-y-auto animate-in slide-in-from-bottom duration-300">
+        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet settings-manager overflow-y-auto animate-in slide-in-from-bottom duration-300">
           <Dialog.Description className="sr-only">Manage spending categories.</Dialog.Description>
-          <div className="flex items-center justify-between mb-6">
+          <div className="settings-manager-title">
             <Dialog.Title className="text-lg font-bold flex items-center gap-2">
               <Tag size={20} className="text-p-primary" /> Categories
             </Dialog.Title>
@@ -105,11 +105,11 @@ export default function CategoryManager({ open, onClose }: { open: boolean; onCl
                   }`}
                   style={{ background: col.bg, color: col.text, borderColor: isEditing ? 'white' : col.border }}
                 >
-                  {isUncat ? c.name : <button type="button" className="inline-flex min-h-8 items-center gap-1.5" aria-label={`Edit ${c.name} category`} onClick={() => startEdit(c)}>
+                  {isUncat ? c.name : <button type="button" className="inline-flex min-h-11 items-center gap-1.5" aria-label={`Edit ${c.name} category`} onClick={() => startEdit(c)}>
                     {IconEl && <IconEl size={13} aria-hidden="true" />}{c.name}
                   </button>}
                   {!isUncat && (
-                    <button aria-label={`Delete ${c.name} category`} onClick={(e) => void handleDelete(c.id, c.is_default_uncategorized, e)} className="inline-flex min-h-8 min-w-8 items-center justify-center hover:opacity-60 transition-opacity">
+                    <button aria-label={`Delete ${c.name} category`} onClick={(e) => void handleDelete(c.id, c.is_default_uncategorized, e)} className="inline-flex min-h-11 min-w-11 items-center justify-center hover:opacity-60 transition-opacity">
                       <X size={12} />
                     </button>
                   )}
@@ -123,12 +123,12 @@ export default function CategoryManager({ open, onClose }: { open: boolean; onCl
             <div className="mb-4 p-4 rounded-2xl bg-p-surface border border-p-primary-border flex flex-col gap-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-p-primary uppercase tracking-widest">Edit Category</p>
-                <button onClick={cancelEdit} className="text-p-text-sub hover:text-p-text"><X size={14} /></button>
+                <button aria-label="Cancel category edit" onClick={cancelEdit} className="phase-icon-button"><X size={14} aria-hidden="true" /></button>
               </div>
               <input aria-label="Category name" value={editName} onChange={e => setEditName(e.target.value)} placeholder="Category name…" className="p-input" />
               <div>
                 <p className="text-xs text-p-text-sub mb-2">Choose an icon</p>
-                <div className="category-icon-picker">
+                <div className="settings-manager-icons">
                   {CATEGORY_ICONS.map(({ name: n, Icon }, i) => (
                     <button key={n} aria-label={n} aria-pressed={editIconIdx === i} onClick={() => setEditIconIdx(i)}
                       className={`flex items-center justify-center h-10 w-10 rounded-2xl border transition-all ${
@@ -153,10 +153,12 @@ export default function CategoryManager({ open, onClose }: { open: boolean; onCl
             {/* Icon picker grid */}
             <div>
               <p className="text-xs text-p-text-sub mb-2">Choose an icon</p>
-              <div className="grid grid-cols-8 gap-2">
+              <div className="settings-manager-icons">
                 {CATEGORY_ICONS.map(({ name: n, Icon }, i) => (
                   <button
                     key={n}
+                    aria-label={n}
+                    aria-pressed={iconIdx === i}
                     onClick={() => setIconIdx(i)}
                     className={`flex items-center justify-center h-10 w-10 rounded-2xl border transition-all ${
                       iconIdx === i

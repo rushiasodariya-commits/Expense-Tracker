@@ -9,6 +9,7 @@ import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { useUIStore } from '../stores/useUIStore';
 import { Link } from 'react-router-dom';
 import ReceiptAttachments from './ReceiptAttachments';
+import { statementImportEnabled } from '../lib/statements/availability';
 
 export default function TransactionDetail({ group, onClose }: { group: LogicalPosting; onClose: () => void }) {
   const owner = useOwnerStore(state => state.owner);
@@ -63,6 +64,7 @@ export default function TransactionDetail({ group, onClose }: { group: LogicalPo
         <Dialog.Content className="phase-dialog">
           <div className="phase-header"><Dialog.Title className="phase-grow">{group.title}</Dialog.Title><Dialog.Close aria-label="Close details" className="phase-icon-button"><X size={19} /></Dialog.Close></div>
           <Dialog.Description className="phase-muted">{group.type} · {localDate(new Date(row.occurred_at))}</Dialog.Description>
+          {fields['stmt-name'] && !!text && text !== group.title && <p className="phase-muted">{text}</p>}
           <p className="phase-money text-xl">{formatCurrency(group.amount, currency)}</p>
           {group.legs.map(leg => <div className="phase-between phase-list-line" key={leg.id}>
             <span>{[leg.account_name ?? (group.id.startsWith('planning:') ? 'Personal share' : 'Account'), leg.category_name, leg.friend].filter(Boolean).join(' · ')}</span>
@@ -71,7 +73,8 @@ export default function TransactionDetail({ group, onClose }: { group: LogicalPo
           {fields.method?.length ? <p className="phase-muted">Payment method · {fields.method.join(', ')}</p> : null}
           {fields.tag?.length ? <p className="phase-muted">Tags · {fields.tag.join(', ')}</p> : null}
           <div className="phase-actions">
-            {!masked && (group.editable || group.type === 'Loan' || (group.type === 'Shared expense' && !fields['friend-paid'] && !group.id.startsWith('planning:'))) && <button className="phase-chip" onClick={edit}>Edit</button>}
+            {!masked && !fields['stmt-batch'] && (group.editable || group.type === 'Loan' || (group.type === 'Shared expense' && !fields['friend-paid'] && !group.id.startsWith('planning:'))) && <button className="phase-chip" onClick={edit}>Edit</button>}
+            {!masked && fields['stmt-batch'] && statementImportEnabled && <Link className="phase-chip" to="/statements?view=inbox" onClick={onClose}>Review statement entries</Link>}
             {group.id.startsWith('planning') && <Link className="phase-chip" to="/friends" onClick={onClose}>Open Friends ledger</Link>}
             {fields['saving-transfer'] && <Link className="phase-chip" to="/savings" onClick={onClose}>Open savings timeline</Link>}
             {canDuplicate && <button className="phase-chip" onClick={() => {

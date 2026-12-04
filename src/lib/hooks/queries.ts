@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { powerSync } from '../powersync/db';
 import type { Database } from '../powersync/schema';
+import { analyticsDateFilter, type RangeWindow } from '../analyticsRange';
 
 export function useBudgets() {
   return useQuery({
@@ -48,16 +49,18 @@ export function useRecentTransactions(limit = 5) {
   });
 }
 
-export function useTransactions() {
+export function useTransactions(window: RangeWindow) {
+  const dates = analyticsDateFilter(window);
   return useQuery({
-    queryKey: ['transactions'],
+    queryKey: ['transactions', 'analytics', window.startUtc, window.endUtc],
     queryFn: async () => {
-      return powerSync.getAll<Database['transactions'] & { category_name?: string; account_name?: string }>(
-        `SELECT t.*, c.name as category_name, a.name as account_name 
-         FROM transactions t 
+      return powerSync.getAll<Database['transactions'] & { category_name?: string; category_icon?: string; account_name?: string }>(
+        `SELECT t.*, c.name as category_name, c.icon as category_icon, a.name as account_name
+         FROM transactions t
          LEFT JOIN categories c ON t.category_id = c.id
          LEFT JOIN accounts a ON t.account_id = a.id
-         ORDER BY t.occurred_at DESC`
+         WHERE ${dates.sql}
+         ORDER BY julianday(t.occurred_at) DESC, t.id`, dates.values
       );
     },
   });

@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Eye, EyeOff, Settings } from 'lucide-react';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Eye, EyeOff, Inbox, Settings, WalletCards } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAccounts, useBudgets, useCategories } from '../lib/hooks/queries';
 import { useAccountBalance, useBudgetMetrics, useMonthlyCashflow, useTotalLiquid } from '../lib/hooks/useMetrics';
@@ -13,30 +13,30 @@ import SyncStatusBadge from '../components/core/SyncStatusBadge';
 import { lazy, Suspense, useState } from 'react';
 import TransactionDetail from '../components/TransactionDetail';
 import type { LogicalPosting } from '../lib/transactions';
+import { useQuery } from '@tanstack/react-query';
+import { powerSync } from '../lib/powersync/db';
+import { statementImportEnabled } from '../lib/statements/availability';
 
 const FinancialInsights = lazy(() => import('../components/FinancialInsights'));
 const SavingsWidget = lazy(() => import('../components/SavingsWidget'));
 
 function BudgetCard({ id, title }: { id: string | null; title: string }) {
   const metrics = useBudgetMetrics(id);
-  const { masked } = useOwnerPreferences();
   const currency = useUIStore(state => state.currency);
   const { target, spent, safeToSpend } = metrics.data ?? { target: 0, spent: 0, safeToSpend: 0 };
   const { percent, fill, tone } = budgetStatus(spent, target);
   return (
     <Link to="/accounts?panel=budgets" className="phase-card phase-budget">
       <div className="phase-between"><h2>{title}</h2>
-        {!masked && percent !== null && <span className="phase-muted">{Number(percent.toFixed(1))}% used</span>}
+        {percent !== null && <span className="phase-muted">{Number(percent.toFixed(1))}% used</span>}
       </div>
       {!id ? <p className="phase-muted">Set a monthly budget</p> : metrics.isPending ? <p className="phase-muted">Loading budget…</p>
         : metrics.isError ? <p className="phase-muted">Could not load budget</p> : <>
-          <p className={`phase-money phase-budget-amount ${tone === 'over' && !masked ? 'phase-negative' : ''}`}>
-            {formatCurrency(masked ? 0 : Math.abs(safeToSpend), currency, true)} <span className="phase-muted">{!masked && safeToSpend < 0 ? 'over budget' : 'remaining'}</span>
+          <p className={`phase-money phase-budget-amount ${tone === 'over' ? 'phase-negative' : ''}`}>
+            {formatCurrency(Math.abs(safeToSpend), currency, true)} <span className="phase-muted">{safeToSpend < 0 ? 'over budget' : 'remaining'}</span>
           </p>
-          {!masked && <>
-            <div className={`phase-progress ${tone}`} role="meter" aria-label="Budget used" aria-valuenow={fill} aria-valuemin={0} aria-valuemax={100}><span style={{ width: fill + '%' }} /></div>
-            <p className="phase-muted">{formatCurrency(spent, currency, true)} spent of {formatCurrency(target, currency, true)}{target <= 0 ? ' · Set a positive target' : tone === 'over' ? ' · Limit reached' : ''}</p>
-          </>}
+          <div className={`phase-progress ${tone}`} role="meter" aria-label="Budget used" aria-valuenow={fill} aria-valuemin={0} aria-valuemax={100}><span style={{ width: fill + '%' }} /></div>
+          <p className="phase-muted">{formatCurrency(spent, currency, true)} spent of {formatCurrency(target, currency, true)}{target <= 0 ? ' · Set a positive target' : tone === 'over' ? ' · Limit reached' : ''}</p>
         </>}
     </Link>
   );
@@ -57,10 +57,16 @@ export default function Dashboard() {
   const month = useMonthlyCashflow();
   const friends = useFriends();
   const preferences = useOwnerPreferences();
-  const { masked } = preferences;
   const widgets = homeWidgets(preferences);
-  const update = useOwnerStore(state => state.update);
+  const owner = useOwnerStore(state => state.owner);
+  const pendingReviews = useQuery({
+    queryKey: ['transactions', 'statement-review-count', owner],
+    enabled: statementImportEnabled && !!owner,
+    queryFn: () => powerSync.get<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM transactions WHERE user_id=? AND note LIKE '%[stmt-batch:%' AND note LIKE '%[stmt-kind:unresolved]%'", [owner]),
+  });
   const { currency, openQuickEntry } = useUIStore();
+  const [showBalance, setShowBalance] = useState(false);
   const [detail, setDetail] = useState<LogicalPosting | null>(null);
   const now = new Date();
   const amount = (value: number | undefined, compact = true) => value === undefined ? '—' : formatCurrency(value, currency, compact);
@@ -71,29 +77,33 @@ export default function Dashboard() {
     <div className="phase-page phase-home">
       <header className="phase-header">
         <div className="phase-grow">
-          <div className="flex items-center gap-2">
+          <div className="workspace-heading-meta">
             <p className="phase-muted">{now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, weekday: 'long', day: 'numeric', month: 'long' }).replace(/^(\S+) /, '$1, ')}</p>
             <SyncStatusBadge showIcon compact />
           </div>
           <h1>Expense Tracker</h1>
         </div>
-        <button type="button" className="phase-icon-button" aria-label={masked ? 'Show amounts' : 'Hide amounts'} aria-pressed={masked} onClick={() => update({ masked: !masked })}>
-          {masked ? <EyeOff size={21} aria-hidden="true" /> : <Eye size={21} aria-hidden="true" />}
-        </button>
         <Link className="phase-icon-button" to="/accounts" aria-label="Settings"><Settings size={21} aria-hidden="true" /></Link>
       </header>
       <div className="phase-dashboard-grid">
-        <div>
-          <Link className="phase-card phase-hero" to="/accounts?panel=balances">
-            <p className="phase-muted">Total available balance</p>
-            <p className="phase-money phase-total">{amount(balance.data, false)}</p>
+        <div className="home-ledger">
+          <div className="phase-card phase-hero">
+            <Link className="phase-between phase-hero-link" to="/accounts?panel=balances" aria-label="View account balances">
+              <span className="balance-label"><WalletCards size={17} aria-hidden="true" /> Total available balance</span><ArrowRight size={18} aria-hidden="true" />
+            </Link>
+            <div className="phase-total-row">
+              <p id="total-balance" className="phase-money phase-total">{showBalance ? amount(balance.data, false) : '₹••••••'}</p>
+              <button type="button" className="phase-balance-toggle" aria-label={showBalance ? 'Hide total balance' : 'Show total balance'} aria-controls="total-balance" onClick={() => setShowBalance(visible => !visible)}>
+                {showBalance ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+              </button>
+            </div>
             <hr />
             <div className="phase-two">
-              <div><p className="phase-muted">Monthly income</p><p className="phase-money phase-positive">{amount(month.data?.income)}</p></div>
-              <div><p className="phase-muted">Monthly expenses</p><p className="phase-money phase-negative">{amount(month.data?.expense)}</p></div>
+              <div><p className="phase-muted"><ArrowDownLeft size={15} aria-hidden="true" /> Monthly income</p><p className="phase-money phase-positive">{amount(month.data?.income)}</p></div>
+              <div><p className="phase-muted"><ArrowUpRight size={15} aria-hidden="true" /> Monthly expenses</p><p className="phase-money">{amount(month.data?.expense)}</p></div>
             </div>
             {(balance.isError || month.isError) && <p className="phase-muted">Could not load totals</p>}
-          </Link>
+          </div>
           <BudgetCard id={primary?.id ?? null} title={now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, month: 'long' }) + ' budget'} />
           <section className="phase-two phase-friend-cards" aria-label="Friends balances">
             {[true, false].map(receivable => {
@@ -108,7 +118,7 @@ export default function Dashboard() {
             })}
           </section>
         </div>
-        <div>
+        <div className="home-activity">
           <section className="phase-section phase-quick-section">
             <h2>Quick expense</h2>
             {quickCategories.length ? <div className="phase-four">{quickCategories.map(category =>
@@ -119,10 +129,15 @@ export default function Dashboard() {
             {!!preferences.favorites.length && <div className="phase-favorite-row">{preferences.favorites.slice(0, 4).map(favorite =>
               <button key={favorite.id} className="phase-chip" type="button" onClick={() => openQuickEntry({ ...favorite, id: crypto.randomUUID() })}>{favorite.label}</button>)}</div>}
           </section>
+          {!!pendingReviews.data?.count && <Link to="/statements?view=inbox" className="home-inbox">
+            <Inbox size={20} aria-hidden="true" />
+            <span><strong>Review imported transactions</strong><small>{pendingReviews.data.count} waiting for review</small></span>
+            <ArrowRight size={17} aria-hidden="true" />
+          </Link>}
           <section className="phase-section phase-recent">
             <div className="phase-between"><h2>Recent transactions</h2><Link className="phase-link" to="/history">View all</Link></div>
             {recent.isPending ? <p className="phase-muted">Loading transactions…</p> : recent.isError ? <p className="phase-muted">Could not load transactions. <button className="phase-link" onClick={() => void recent.refetch()}>Retry</button></p>
-              : recent.data.groups.length === 0 ? <p className="phase-muted">No transactions yet</p>
+              : recent.data.groups.length === 0 ? <div className="workspace-empty"><p>No transactions yet</p><button type="button" className="phase-link" onClick={() => openQuickEntry()}>Add an expense</button></div>
               : recent.data.groups.slice(0, 3).map(group => <PostingRow key={group.id} group={group} currency={currency} onOpen={() => setDetail(group)} />)}
           </section>
         </div>

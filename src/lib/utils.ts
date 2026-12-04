@@ -1,6 +1,5 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { getOwnerPreferences } from './ownerPreferences';
 import { readNote } from './ledger';
 
 export const chartColors = [
@@ -39,7 +38,6 @@ export function formatTransactionNote(note?: string | null, borrowerName?: strin
 
 // Convert cents to standard display format with a given symbol
 export function formatCurrency(cents: number, symbol: string = '$', compact = false): string {
-  if (getOwnerPreferences().masked) return '••••';
   const formatted = new Intl.NumberFormat(symbol === '₹' || symbol === 'INR' ? 'en-IN' : 'en-US', {
     minimumFractionDigits: compact && cents % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,

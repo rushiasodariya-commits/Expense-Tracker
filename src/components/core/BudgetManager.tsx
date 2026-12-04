@@ -48,9 +48,9 @@ export default function BudgetManager({ open, onClose }: { open: boolean; onClos
     <Dialog.Root open={open} onOpenChange={v => !v && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm animate-in fade-in" />
-        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet p-6 pb-10 max-h-[85vh] overflow-y-auto animate-in slide-in-from-bottom duration-300">
+        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet settings-manager overflow-y-auto animate-in slide-in-from-bottom duration-300">
           <Dialog.Description className="sr-only">Manage primary and category budgets.</Dialog.Description>
-          <div className="flex items-center justify-between mb-6">
+          <div className="settings-manager-title">
             <Dialog.Title className="text-lg font-bold flex items-center gap-2">
               <BarChart3 size={20} className="text-p-primary" /> Budgets
             </Dialog.Title>

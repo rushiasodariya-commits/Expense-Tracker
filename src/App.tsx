@@ -11,6 +11,7 @@ import { useOwnerPreferences, useOwnerStore } from './lib/ownerPreferences';
 import { browserWorkspaceOwner, demoOwnerId, isDemo, isMultiuser, uiSettingsKey } from './lib/owner';
 import { moveToTrash, refreshLedger, restoreTrash } from './lib/transactions';
 import { setSharedInbox, sharedInboxOwner } from './lib/shareInbox';
+import { statementImportEnabled } from './lib/statements/availability';
 import QuickEntry from './components/QuickEntry';
 import PrivacyLock from './components/PrivacyLock';
 
@@ -21,6 +22,7 @@ const Accounts = lazy(() => import('./pages/Accounts'));
 const History = lazy(() => import('./pages/History'));
 const Friends = lazy(() => import('./pages/Friends'));
 const Automation = lazy(() => import('./pages/Automation'));
+const StatementImport = statementImportEnabled ? lazy(() => import('./pages/StatementImport')) : null;
 const Reconciliation = lazy(() => import('./pages/Reconciliation'));
 const Subscriptions = lazy(() => import('./pages/Subscriptions'));
 const Trips = lazy(() => import('./pages/Trips'));
@@ -65,7 +67,6 @@ function Feedback() {
 function Workspace() {
   const preferences = useOwnerPreferences();
   const { accentColor, isExpenseModalOpen, setExpenseModalOpen, quickRequest } = useUIStore();
-  const update = useOwnerStore(state => state.update);
   useEffect(() => {
     const system = window.matchMedia('(prefers-color-scheme: light)');
     const updateTheme = () => {
@@ -92,8 +93,12 @@ function Workspace() {
     <HashRouter>
       <RouteScroll />
       <div className="expense-shell">
-        <main>
-          <Suspense fallback={<p className="phase-page" role="status">Loading…</p>}>
+        <a className="workspace-skip" href="#workspace-content" onClick={event => {
+          event.preventDefault();
+          document.getElementById('workspace-content')?.focus();
+        }}>Skip to content</a>
+        <main id="workspace-content" className="expense-main" tabIndex={-1}>
+          <Suspense fallback={<div className="phase-page"><p className="workspace-loading" role="status">Loading workspace…</p></div>}>
             <Routes>
               <Route path="/" element={<Dashboard />} />
               <Route path="/history" element={<History />} />
@@ -101,6 +106,7 @@ function Workspace() {
               <Route path="/accounts" element={<Accounts />} />
               <Route path="/friends" element={<Friends />} />
               <Route path="/automation" element={<Automation />} />
+              {StatementImport && <Route path="/statements" element={<StatementImport />} />}
               <Route path="/reconciliation" element={<Reconciliation />} />
               <Route path="/subscriptions" element={<Subscriptions />} />
               <Route path="/trips" element={<Trips />} />
@@ -111,7 +117,6 @@ function Workspace() {
           </Suspense>
         </main>
         <Navigation />
-        {preferences.masked && <button className="phase-unmask phase-chip" onClick={() => update({ masked: false })}>Show amounts</button>}
         <Suspense fallback={null}>
           {!isDemo && <TutorialModal />}
           {isExpenseModalOpen && <AddExpenseModal open onOpenChange={setExpenseModalOpen} />}

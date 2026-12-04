@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { Group } from '@visx/group';
 import { AreaClosed, LinePath } from '@visx/shape';
-import { scaleTime, scaleLinear, scaleOrdinal } from '@visx/scale';
+import { scaleUtc, scaleLinear, scaleOrdinal } from '@visx/scale';
 import { curveMonotoneX } from '@visx/curve';
 import { ParentSize } from '@visx/responsive';
 import { AxisBottom, AxisLeft } from '@visx/axis';
 import { GridRows } from '@visx/grid';
 import { LegendOrdinal } from '@visx/legend';
 import { LinearGradient } from '@visx/gradient';
-import { format } from 'date-fns';
 import { chartColors, formatCurrency } from '../../lib/utils';
 import { useUIStore } from '../../stores/useUIStore';
+
+const axisDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
 
 export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: string[] }) {
   const { currency } = useUIStore();
@@ -59,7 +60,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
             const xMax = width - margin.left - margin.right;
             const yMax = height - margin.top - margin.bottom;
 
-            const xScale = scaleTime({
+            const xScale = scaleUtc({
               range: [0, xMax],
               domain: [Math.min(...data.map(xAccessor)), Math.max(...data.map(xAccessor))],
             });
@@ -77,7 +78,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
               <svg width={width} height={height} className="overflow-visible">
                 <Group left={margin.left} top={margin.top}>
                   {/* Grids */}
-                  <GridRows scale={yScale} width={xMax} stroke="#1F2937" strokeOpacity={0.3} />
+                  <GridRows scale={yScale} width={xMax} stroke="var(--color-p-outline)" strokeOpacity={0.72} />
                   
                   {/* Y Axis */}
                   <AxisLeft 
@@ -86,7 +87,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                     stroke="transparent"
                     tickStroke="transparent"
                     tickLabelProps={() => ({
-                      fill: '#9CA3AF',
+                      fill: 'var(--color-p-text-sub)',
                       fontSize: 10,
                       textAnchor: 'end',
                       dy: '0.33em',
@@ -192,7 +193,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                                   cy={cy}
                                   r={isHovered ? 4 : 3}
                                   fill={color}
-                                  stroke="#0d0d1a"
+                                  stroke="var(--color-p-surface)"
                                   strokeWidth={1.5}
                                   style={{ transition: 'r 0.2s ease' }}
                                 />
@@ -205,7 +206,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                                       height={pillH}
                                       rx={6}
                                       ry={6}
-                                      fill="rgba(15,15,25,0.88)"
+                                      fill="var(--color-p-surface)"
                                       stroke={color}
                                       strokeWidth={1}
                                     />
@@ -214,7 +215,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                                       y={py + pillH / 2}
                                       textAnchor="middle"
                                       dominantBaseline="middle"
-                                      fill="#f0eeff"
+                                      fill="var(--color-p-text)"
                                       fontSize={10}
                                       fontWeight="700"
                                     >
@@ -237,12 +238,12 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                     numTicks={width < 350 ? 4 : 5}
                     stroke="transparent"
                     tickStroke="transparent"
-                    tickFormat={(val: any) => format(new Date(val), 'MMM d')}
+                    tickFormat={(val: any) => axisDate.format(new Date(val))}
                     tickLabelProps={(_val: any, index: number, ticks: any[]) => {
                       const isFirst = index === 0;
                       const isLast = index === ticks.length - 1;
                       return {
-                        fill: '#9CA3AF',
+                        fill: 'var(--color-p-text-sub)',
                         fontSize: 10,
                         textAnchor: isFirst ? 'start' : isLast ? 'end' : 'middle',
                         dx: isFirst ? '-0.5em' : isLast ? '0.5em' : '0',

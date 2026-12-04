@@ -1,8 +1,12 @@
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { z } from 'zod';
 import { bindBrowserWorkspace, bindLegacyWorkspace, browserWorkspaceOwner, isInPlace, isMultiuser } from './lib/owner';
+import PwaUpdate from './components/PwaUpdate';
 import './index.css';
+
+z.config({ jitless: true });
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -16,6 +20,10 @@ const queryClient = new QueryClient({
 });
 
 const root = createRoot(document.getElementById('root')!);
+function renderWorkspace(workspace?: ReactNode) {
+  root.render(<StrictMode><PwaUpdate />{workspace}</StrictMode>);
+}
+
 async function start() {
   if (isMultiuser) {
     const { supabase } = await import('./lib/supabase/client');
@@ -29,9 +37,10 @@ async function start() {
   const [{ PowerSyncProvider }, { default: App }] = await Promise.all([
     import('./lib/powersync/PowerSyncProvider'), import('./App'),
   ]);
-  root.render(<StrictMode><QueryClientProvider client={queryClient}>
+  renderWorkspace(<QueryClientProvider client={queryClient}>
     <PowerSyncProvider><App /></PowerSyncProvider>
-  </QueryClientProvider></StrictMode>);
+  </QueryClientProvider>);
 }
 
-void start().catch(() => root.render(<p className="phase-page" role="alert">Expense Tracker could not start. Reload to retry.</p>));
+renderWorkspace();
+void start().catch(() => renderWorkspace(<p className="phase-page" role="alert">Expense Tracker could not start. Reload to retry.</p>));

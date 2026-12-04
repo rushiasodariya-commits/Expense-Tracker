@@ -172,3 +172,40 @@ The shared release command passed type checking, bundling and the static release
 - Isolated browser tests passed Google PKCE sign-in, Supabase authorization and upload, and the PowerSync HTTP stream with mocked service responses. The same run exercised the real SQLite and OCR WebAssembly builds and read ₹48.50 from a synthetic receipt after loading the published English model. A synthetic account saved offline survived a reload and uploaded once on reconnect.
 - An existing service worker updated the offline HTML and worker response headers. The enforced policy was present on an offline navigation response. All 34 unit tests, lint, the in-place production build and the 97-entry precache check passed.
 - All 106 ZIP entries were verified against the build. Comparison with the previous release showed changes only to `_headers` and `sw.js`. Netlify edge delivery and the installed physical Android app are pending an approved deployment. Production and backend settings were untouched.
+
+## Intelligent Statement Import
+
+- The synthetic PostgreSQL suite verifies existing owner ledger and settings, private receipt policies, two-workspace isolation, old and new upload shapes, stale edits, reference uniqueness, reimbursement limits, transactional migration and guarded rollback. It uses the actual migration with local Supabase role and storage fixtures.
+- The packaged mobile browser suite exercises manual column mapping, exclusion of invalid rows, cross-month reimbursement, investment exclusion, grouping and bulk inbox review, duplicate suppression and undo via Trash. The ledger reopened offline at 360 and 430 px.
+- Under the production CSP, 390 px Headless Edge parsed actual synthetic XLS, XLSX and text PDF bytes online and after an offline reload. The reader rejected a PDF without a reliable table. The local PDF worker was precached and no external parser requests or CSP violations were seen.
+- The isolated CSP regression fixture exercised Google PKCE, private-workspace authorization, a PowerSync stream, SQLite and cold receipt OCR, a service-worker header update, offline reopening and a reconnect upload. The browser used synthetic Auth and sync responses. [Parser and rollout limits](STATEMENT_IMPORT.md)
+- With the feature enabled, the same fixture imported and reclassified a statement offline, reloaded the installed worker cache and delivered the expected PUT and PATCH after reconnect. The PATCH carried the previous statement note for conflict detection. The payload contained the reviewed ledger entry and scoped digests. It contained neither the source file name nor the raw reference.
+- The independent audit used 34 labeled synthetic statement rows and identified two false category suggestions. After correcting both, the replay suggested 16 categories and matched all 16 labels. Coverage was 47.1% and 18 rows remained unresolved. All 14 separately checked cash-flow labels matched. [Evaluation details](STATEMENT_CATEGORIZATION.md)
+
+## Workspace redesign
+
+| Check | Result |
+| --- | --- |
+| Automated checks | 87 Vitest tests passed. TypeScript, lint and the in-place production release checker passed. |
+| Ledger regression | Synthetic Edge runs passed Quick Entry, Advanced handoff and editing, refunds and friends balances, encrypted backup and restore, payment imports, reconciliation, subscriptions, events, savings, private receipt workflows, reports, exports, widget settings and lock behavior. |
+| Mobile and accessibility | Matched visual runs covered 320, 390 and 1440 px, with separate dark and light captures. Existing browser suites also exercised 360, 430 and 768 px. No overflow, browser errors or unintended external requests were reported. Tab focus stayed inside entry dialogs. Category charts responded to keyboard input. The primary Save control stayed visible at 320×640. |
+| Visual inspection | 66 workspace and four sign-in views captured for each version. The comparison uses synthetic demo data and fresh browser contexts. |
+| Cold dashboard | Five serial mobile runs measured 969 ms before and 965 ms after median time to the first synthetic posting. Requested JS and CSS gzip size was 298,295 bytes before and 303,818 bytes after (+1.85%). The few-millisecond difference is within ordinary run variation. |
+| CSP and rollout | The redesign removed the Zod eval probe. Strict CSP and the existing PWA identity are preserved. The unflagged production build does not precache the statement parser. Backend or physical Android verification awaits an approved deployment. |
+
+The runtime parser dependencies are free Apache-2.0 releases with a bundled license notice. An online dependency advisory scan reported no high or critical issues and no findings for the new parsers. It reported four existing moderate entries in the development-only Workbox dependency chain. No paid services or API calls were added.
+
+## Statement import refinements
+
+94 automated tests, lint, TypeScript and the Netlify build checks passed. The enabled synthetic CSP fixture replayed an offline import and reclassification after reconnect without sending the source filename or raw payment reference.
+
+- The regression verifies missing, wrong-account, and collectively overallocated credit links. In the reproduced two-credit scenario, net expenses stay at ₹1,967.19 until the second link is confirmed, then become ₹1,486.52. Incoming cash stays at ₹965.57.
+- Local browser review exercises mislabeled XLS/XLSX, a text PDF, merchant group filtering and selection, incomplete reimbursement blocking, duplicate skipping, undo and offline reload. The desktop check verifies the accounting panel fits alongside the review list. Browser reconciliation still uses only synthetic fixtures.
+- The original PostgreSQL suite verifies owner isolation, private receipt policies, credit limits, duplicate identities and guarded rollback. Migration 00010 and its readiness and rollback SQL are unchanged.
+- The 38-row parser-to-categorizer benchmark increased category coverage from 4 to 21 suggestions and high-confidence expense coverage from 2 to 15. All category suggestions matched the synthetic labels. [Benchmark counts and limitations](STATEMENT_CATEGORIZATION.md#post-testing-refinement-benchmark)
+
+## Final release preparation
+
+- 98 automated tests cover the existing ledger and the display-name changes. An integration test verifies that a rename preserves the transaction, its exact duplicate fingerprint and its linked reimbursement. Additional tests verify long sanitized names, owner-scoped recall, private identifier removal and distinct payment-address matches.
+- The isolated Edge demo verified the existing statement flows, full name wrapping at 320 px and one-account name recall for two fixture payees that shared the same source display name. The isolated PostgreSQL suite passed the migration and rollback, cross-user separation, private receipt policies and allocation limits.
+- The verified Netlify release ZIP keeps statement import disabled. Applying migration 00010 and the six readiness checks on the live project, the enabled production build, and the brief Android check remain manual release steps. [Final release checklist](FINAL_RELEASE.md)

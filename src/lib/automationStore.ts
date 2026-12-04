@@ -4,14 +4,22 @@ import { insertPosting, resolveRefundSource, validatePostingReferences, type Pos
 import { containsVerification, datedPosting, findDuplicate, nextOccurrence, paymentToken, recurrences, stableId, validDay, type Recurrence } from './automation';
 import { CASH_MOVEMENT, ledgerDayStart, localDate, MAX_POSTING, readNote, writeNote } from './ledger';
 import type { Database } from './powersync/schema';
+import { statementDirection } from './statements/accounting';
 
 export async function duplicateFor(tx: Pick<Transaction, 'getAll'>, posting: Posting) {
   const reference = readNote(posting.note).fields['payment-ref']?.[0];
   const candidates = await tx.getAll<Posting>(
-    'SELECT * FROM transactions WHERE user_id=? AND (instr(note,?)>0 OR (account_id=? AND amount_cents=? AND type=? AND abs(julianday(occurred_at)-julianday(?))<=3))',
-    [posting.user_id, reference ? '[payment-ref:' + reference + ']' : '[no-reference]', posting.account_id, posting.amount_cents, posting.type, posting.occurred_at]);
+    'SELECT * FROM transactions WHERE user_id=? AND (instr(note,?)>0 OR (account_id=? AND amount_cents=? AND abs(julianday(occurred_at)-julianday(?))<=3))',
+    [posting.user_id, reference ? '[payment-ref:' + reference + ']' : '[no-reference]', posting.account_id, posting.amount_cents, posting.occurred_at]);
   const archived = await tx.getAll<{ payload: string }>('SELECT payload FROM transaction_trash WHERE user_id=?', [posting.user_id]);
-  return findDuplicate(posting, [...candidates, ...archived.flatMap(row => JSON.parse(row.payload) as Posting[])]);
+  const possible = [...candidates, ...archived.flatMap(row => JSON.parse(row.payload) as Posting[])];
+  const date = localDate(new Date(posting.occurred_at));
+  const statementMatch = possible.find(row => row.account_id === posting.account_id && row.amount_cents === posting.amount_cents &&
+    statementDirection(row.type) === statementDirection(posting.type) && localDate(new Date(row.occurred_at)) === date &&
+    readNote(row.note).fields['stmt-batch']);
+  if (reference && statementMatch && possible.some(row => row.account_id === posting.account_id && row.amount_cents === posting.amount_cents &&
+      localDate(new Date(row.occurred_at)) === date && readNote(row.note).fields['stmt-token']?.includes(reference))) return 'reference';
+  return findDuplicate(posting, possible) || (statementMatch ? 'possible' : null);
 }
 
 export async function confirmImports(postings: Posting[], accepted: Set<string>, initialize?: (tx: Transaction) => Promise<void>,
@@ -180,6 +188,7 @@ export async function paySubscription(owner: string, expected: Subscription, pai
     if (!existing && candidates.length && !choice.separate) throw new Error('Review the existing payments before creating a separate expense.');
     if (existing) {
       const { text, fields } = readNote(existing.note);
+      if (fields['stmt-batch']) fields['stmt-edited'] = ['true'];
       await tx.execute('UPDATE transactions SET note=? WHERE id=? AND user_id=?',
         [writeNote(text || sub.name || 'Subscription', { ...fields, merchant: fields.merchant ?? [sub.name ?? ''], subscription: [occurrence] }), existing.id, owner]);
     } else {

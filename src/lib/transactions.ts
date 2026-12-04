@@ -86,7 +86,13 @@ export function groupPostings(rows: HistoryRow[]) {
     }) : undefined;
     const representative = personal ?? legs.find(row => transfer ? row.type === 'transfer_out' : !row.debt_id) ?? legs[0];
     const fields = readNote(representative.note).fields;
-    const type = transfer ? 'Transfer' : fields.refund || fields['shared-refund'] || (planned && representative.type === 'income') ? 'Refund'
+    const statementKind = fields['stmt-kind']?.[0];
+    const statementTitle = statementKind && ({
+      unresolved: 'Unresolved', 'shared-expense': 'Shared expense', reimbursement: 'Reimbursement', reversal: 'Reversal',
+      savings: 'Savings movement', investment: 'Investment movement', lent: 'Money lent', borrowed: 'Money borrowed',
+      'loan-repayment': 'Loan repayment', verification: 'Verification', gift: 'Gift',
+    } as Record<string, string>)[statementKind];
+    const type = statementTitle || (transfer ? 'Transfer' : fields.refund || fields['shared-refund'] || (planned && representative.type === 'income') ? 'Refund'
       : id.startsWith('planning-settlement:') ? 'Settlement'
       : planned ? 'Shared expense'
       : fields.reconcile ? 'Adjustment'
@@ -95,14 +101,15 @@ export function groupPostings(rows: HistoryRow[]) {
       : fields['friend-paid'] ? 'Shared expense'
       : id.startsWith('shared:') ? 'Shared expense'
       : representative.debt_id && representative.friend ? (representative.type === 'income' ? 'Settlement' : 'Loan')
-      : representative.type === 'income' ? 'Income' : 'Expense';
+      : representative.type === 'income' ? 'Income' : 'Expense');
     const amount = transfer || planned ? representative.amount_cents : legs.reduce((sum, row) => sum + row.amount_cents, 0);
     const complete = transfer ? legs.length === 2 : id.startsWith('payment:') ? legs.length > 1 : true;
     const editable = complete && !id.startsWith('planning') && !legs.some(row => {
       const metadata = readNote(row.note).fields;
-      return row.friend || row.has_refund || metadata.refund || metadata['write-off'] || metadata.reconcile || metadata.subscription || metadata['saving-transfer'];
+      return row.friend || row.has_refund || metadata.refund || metadata['write-off'] || metadata.reconcile || metadata.subscription || metadata['saving-transfer'] || metadata['stmt-batch'];
     });
-    return { id, legs, representative, amount, type, editable, title: readNote(representative.note).text || type };
+    return { id, legs, representative, amount, type, editable,
+      title: (fields['stmt-batch'] && fields['stmt-name']?.[0]) || readNote(representative.note).text || type };
   });
 }
 
@@ -213,9 +220,12 @@ export async function restoreTrash(owner: string, identifier: string, byBatch = 
     const rows = await tx.getAll<{ id: string; payload: string }>(
       `SELECT id,payload FROM transaction_trash WHERE user_id = ? AND ${byBatch ? 'batch' : 'id'} = ?`, [owner, identifier]);
     if (!rows.length) throw new Error('This transaction is no longer in Trash.');
-    for (const row of rows) {
-      const postings: Posting[] = JSON.parse(row.payload);
-      for (const posting of postings) {
+    const payloads = rows.map(row => ({ ...row, postings: JSON.parse(row.payload) as Posting[] }));
+    // A whole statement can contain both the original expense and credits linked to it.
+    payloads.sort((a, b) => Number(a.postings.some(row => readNote(row.note).fields['stmt-batch'] && readNote(row.note).fields.refund)) -
+      Number(b.postings.some(row => readNote(row.note).fields['stmt-batch'] && readNote(row.note).fields.refund)));
+    for (const row of payloads) {
+      for (const posting of row.postings) {
         if (posting.user_id !== owner) throw new Error('This record belongs to a different workspace.');
         await validatePostingReferences(tx, posting);
         await insertPosting(tx, posting);

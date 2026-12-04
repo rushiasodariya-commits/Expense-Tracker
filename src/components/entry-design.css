@@ -1,0 +1,43 @@
+.quick-entry-form { max-width: 472px; }
+.quick-entry-form .phase-entry-header { margin-bottom: 10px; }
+.quick-entry-form .phase-entry-amount { text-align: start; padding: 13px 16px; border: 1px solid var(--color-p-outline); border-radius: 14px; background: var(--color-p-surface); margin-bottom: 12px; }
+.quick-entry-form .phase-entry-amount output { display: block; margin-top: 2px; line-height: 1.2; }
+.quick-entry-form .phase-keypad { gap: 6px; }
+.quick-entry-form .phase-keypad button { border-radius: 10px; min-height: 44px; }
+.quick-entry-form .phase-tile, .quick-entry-form .phase-account { border-radius: 10px; }
+.quick-entry-form .phase-tile { min-height: 53px; }
+.quick-entry-form .phase-entry-footer { justify-content: space-between; gap: 8px; text-align: start; }
+.quick-entry-details { flex: 1; min-width: 0; }
+.quick-entry-details > summary { cursor: pointer; width: fit-content; text-align: start; }
+.quick-entry-details .phase-field { margin-block: 0 8px; }
+.quick-entry-form .quick-entry-note { margin-top: 10px; }
+.quick-entry-actions { margin-top: 6px; }
+.quick-entry-actions .phase-save { margin: 0; border-radius: 12px; }
+.quick-entry-actions .phase-negative { margin-bottom: 8px; }
+.expense-advanced-sheet.p-sheet { padding: 0 16px max(17px, env(safe-area-inset-bottom, 0px)); border-top-left-radius: 18px; border-top-right-radius: 18px; overscroll-behavior: contain; scroll-padding-top: 72px; }
+.expense-advanced-sheet .expense-advanced-heading { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 64px; margin-bottom: 13px; border-bottom: 1px solid var(--color-p-outline); background: var(--color-p-surface); }
+.expense-advanced-sheet .expense-advanced-heading h2 { font-size: 20px; letter-spacing: -.025em; }
+.expense-advanced-sheet .expense-mode { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; padding: 4px; border: 1px solid var(--color-p-outline); border-radius: 12px; background: var(--color-p-bg); }
+.expense-advanced-sheet .expense-mode > * { min-height: 44px; min-width: 0; border-radius: 8px; padding-inline: 4px; }
+.expense-advanced-sheet .expense-mode > *:has(:focus-visible) { outline: 2px solid var(--color-p-primary); outline-offset: 1px; }
+.expense-advanced-sheet .expense-note-field, .expense-advanced-sheet label[for] { color: var(--color-p-text-sub); font-size: 13px; text-transform: none; letter-spacing: 0; }
+.expense-advanced-sheet .expense-amount-input { padding-inline-start: 10px; min-width: 0; flex: 1; font-size: clamp(26px, 7vw, 34px); font-weight: 700; }
+.expense-advanced-sheet .expense-amount-field { display: flex; align-items: center; min-width: 0; padding: 10px 14px; border: 1px solid var(--color-p-outline); border-radius: 12px; background: var(--color-p-bg); }
+.expense-advanced-sheet .expense-amount-field:focus-within, .expense-advanced-sheet .expense-split-input:focus-within { border-color: var(--color-p-primary); }
+.expense-advanced-sheet .expense-split-input { width: clamp(80px, 27vw, 116px); min-height: 44px; border-radius: 10px; padding-inline: 9px; }
+.expense-advanced-sheet .expense-form-toggle { min-height: 44px; }
+.expense-advanced-sheet .expense-checkmark { color: var(--phase-on-accent); }
+.expense-advanced-sheet .expense-category-tiles { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); }
+.expense-advanced-sheet .expense-category-tiles > label { min-height: 58px; border-radius: 10px; }
+.expense-advanced-sheet .expense-category-tiles > label:focus-within { outline: 2px solid var(--color-p-primary); outline-offset: 1px; }
+.expense-advanced-sheet .expense-category-tiles > label > span:last-child { font-size: 11px; }
+.expense-advanced-sheet .expense-form-actions { align-items: stretch; }
+.expense-advanced-sheet .expense-form-actions .p-btn-primary, .expense-advanced-sheet .expense-form-actions button { min-height: 48px; border-radius: 11px; }
+@media (min-width: 768px) {
+  .expense-advanced-sheet.p-sheet { padding-inline: 24px; }
+}
+@media (max-height: 840px) {
+  .quick-entry-form { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .quick-entry-actions { position: sticky; z-index: 1; bottom: 0; padding: 7px 0 calc(7px + env(safe-area-inset-bottom, 0px)); background: var(--color-p-bg); }
+  .quick-entry-form:has(:is(input,select):focus) .quick-entry-actions { position: static; }
+}

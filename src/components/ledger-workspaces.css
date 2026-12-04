@@ -1,0 +1,137 @@
+.ledger-workspace-header {
+  min-width: 0;
+  padding-block: 4px 12px;
+  border-bottom: 1px solid var(--color-p-outline);
+}
+
+.ledger-heading-icon,
+.friend-person-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  aspect-ratio: 1;
+  border-radius: .8rem;
+  background: var(--color-p-primary-dim);
+  color: var(--color-p-primary);
+}
+
+.ledger-view-switch {
+  display: flex;
+  align-items: stretch;
+  gap: .25rem;
+  max-width: 29rem;
+  min-width: 0;
+  padding: .25rem;
+  border: 1px solid var(--color-p-outline);
+  border-radius: 1rem;
+  background: var(--color-p-bg);
+}
+
+.ledger-view-switch .phase-chip {
+  flex: 1 1 auto;
+  justify-content: center;
+  text-align: center;
+  border: 1px solid transparent;
+  border-radius: .75rem;
+  background: transparent;
+  min-height: 2.75rem;
+}
+
+.ledger-view-switch .phase-chip:hover { background: var(--color-p-surface); }
+.ledger-view-switch .phase-chip:is([aria-pressed="true"], [aria-current="page"]),
+.ledger-accent-button {
+  background: var(--color-p-primary-dim);
+  color: var(--color-p-primary);
+  border: 1px solid var(--color-p-primary-border);
+}
+
+.ledger-header-link { display: inline-flex; gap: .4rem; flex: none; }
+.reports-page > .phase-card { margin-top: 0; }
+.report-control-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-block-start: 1rem; }
+.report-period { display: flex; align-items: center; gap: .5rem; margin-block-start: .8rem; }
+.report-period svg { flex: none; color: var(--color-p-primary); }
+
+.report-key-metrics {
+  display: grid;
+  gap: .5rem;
+  margin-block: .85rem;
+}
+
+.report-key-metrics > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .45rem;
+  padding: .65rem .75rem;
+  border: 1px solid var(--color-p-outline);
+  border-radius: .8rem;
+  background: var(--color-p-bg);
+}
+
+.report-key-metrics > div:first-child {
+  background: color-mix(in srgb, var(--color-p-primary) 8%, var(--color-p-surface));
+  border-color: var(--color-p-primary-border);
+}
+
+.report-key-metrics dt { display: flex; align-items: center; gap: .4rem; color: var(--color-p-text-sub); font-size: .8rem; }
+.report-key-metrics dt svg { flex: none; color: var(--color-p-primary); }
+.report-key-metrics dd { font-size: clamp(.9rem, 4vw, 1.65rem); text-align: end; line-height: 1.25; }
+.report-totals .report-money-lines > div:last-child { border: 0; }
+.report-month-list li > .phase-muted { font-variant-numeric: tabular-nums; }
+.report-month-list li:focus-visible { border-radius: .5rem; }
+
+.report-heatmap .calendar-day[aria-pressed="true"] {
+  border-color: var(--color-p-primary);
+  box-shadow: inset 0 0 0 1px var(--color-p-primary);
+  color: var(--color-p-text);
+}
+
+.reports-page .analytics .chart-card { padding: clamp(.75rem, 2.1vw, 1.25rem); overflow: clip; }
+
+.friends-page > .ledger-view-switch { margin-block-start: .8rem; }
+.friend-card-heading { display: flex; align-items: center; gap: .65rem; }
+.friend-overview { border-color: var(--color-p-primary-border); }
+.friend-overview > p { margin-block-start: .7rem; }
+.friend-balance-list { margin-block-start: .25rem; }
+.friend-balance-row {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-width: 0;
+  padding-block: .65rem;
+  border-bottom: 1px solid var(--color-p-outline);
+}
+.friend-balance-row:last-child { padding-block-end: .15rem; border: 0; }
+.friend-directory .friend-balance-row { flex-wrap: wrap; }
+.friend-directory .friend-balance-row:first-of-type { margin-block-start: .65rem; }
+.friend-person-icon { width: 2rem; border-radius: .65rem; color: var(--color-p-text-sub); background: var(--color-p-surface-high); }
+.friend-row-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; justify-content: end; }
+.friend-row-actions .phase-chip { padding-inline: .55rem; }
+.friend-payment-area .loans-panel { margin-block: 12px 0; }
+.friend-payment-area:empty { display: none; }
+
+@media (min-width: 40rem) {
+  .report-key-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .report-key-metrics > div { grid-template-columns: minmax(0, 1fr); gap: .55rem; padding: .9rem 1rem; }
+  .report-key-metrics dd { text-align: start; }
+}
+
+@media (min-width: 70rem) {
+  .friends-page {
+    width: min(100%, 67rem);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "heading heading" "switch switch" "overview payments" "workspace workspace";
+    align-items: start;
+    column-gap: 1rem;
+  }
+  .friends-page > header { grid-area: heading; }
+  .friends-page > .ledger-view-switch { grid-area: switch; }
+  .friend-overview { grid-area: overview; }
+  .friend-payment-area { grid-area: payments; }
+  .friend-workspace { grid-area: workspace; display: grid; gap: .75rem 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .friend-ledger-column { min-width: 0; }
+  .friend-directory, .friend-activity { margin-top: 0; }
+  .friend-workspace > [role="status"] { grid-column: 1 / -1; margin-top: 0; }
+}

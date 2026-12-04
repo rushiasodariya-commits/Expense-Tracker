@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { backendConfigured, supabase } from '../lib/supabase/client';
 import { isMultiuser } from '../lib/owner';
-import { ChartPie, CloudCheck, LockKeyhole } from 'lucide-react';
+import { ChartPie, CloudCheck, LockKeyhole, ReceiptText } from 'lucide-react';
 import logoImg from '../assets/logo.jpg';
 
 export default function Auth() {
@@ -29,7 +29,6 @@ export default function Auth() {
       </header>
       <div className="signin-layout">
         <section className="signin-copy" aria-labelledby="signin-title">
-          <p className="signin-label">Personal expense tracker</p>
           <h1 id="signin-title">Your spending,<br /><em>at a glance.</em></h1>
           <p className="signin-intro">{isMultiuser ? 'Continue with Google to create or open your private expense workspace.' : 'Sign in to track expenses, manage budgets, and see where your money goes.'}</p>
           <button onClick={handleLogin} disabled={loading || !backendConfigured} className="signin-button">
@@ -46,27 +45,12 @@ export default function Auth() {
           <p className="signin-note"><LockKeyhole size={14} />Your data syncs privately to your account.</p>
           {isMultiuser && <p className="signin-note"><a className="underline" href="./privacy.html">Privacy policy</a> · <a className="underline" href="./privacy.html#terms">Terms of use</a></p>}
         </section>
-        <div className="wallet-scene" aria-hidden="true">
-          <div className="wallet-stage">
-            <div className="wallet-back" />
-            <div className="wallet-card"><i /></div>
-            <div className="wallet-receipt">
-              <span className="receipt-name">Expense Tracker</span>
-              <span className="receipt-type">Expense receipt</span>
-              <div className="receipt-rule" />
-              <div className="receipt-bars"><i /><i /><i /></div>
-              <span className="receipt-code" />
-            </div>
-            <div className="wallet-front"><span className="wallet-monogram">et.</span></div>
-            <div className="wallet-strap"><i>₹</i></div>
-          </div>
-        </div>
+        <ul className="signin-features" aria-label="What you can do">
+          <li><ReceiptText size={27} aria-hidden="true" /><div><strong>Record expenses</strong><p>Capture purchases and organize them by category.</p></div></li>
+          <li><ChartPie size={27} aria-hidden="true" /><div><strong>Follow your budget</strong><p>See how much you’ve spent and what’s left.</p></div></li>
+          <li><CloudCheck size={27} aria-hidden="true" /><div><strong>Keep tracking offline</strong><p>New entries sync when you reconnect.</p></div></li>
+        </ul>
       </div>
-      <footer className="signin-footer">
-        <span><ChartPie size={17} /> Budgets</span>
-        <span><CloudCheck size={18} /> Offline sync</span>
-        <span><LockKeyhole size={16} /> Private account</span>
-      </footer>
     </main>
   );
 }

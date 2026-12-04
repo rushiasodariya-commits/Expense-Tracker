@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { PGlite } from '../.multiuser-qa/node_modules/@electric-sql/pglite/dist/index.js';
-import { pgcrypto } from '../.multiuser-qa/node_modules/@electric-sql/pglite/dist/contrib/pgcrypto.js';
-import { StaticSchema, validateSyncConfig } from '../.multiuser-sync-qa/node_modules/@powersync/service-sync-rules/dist/index.js';
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import { StaticSchema, validateSyncConfig } from '@powersync/service-sync-rules';
 import { guardPilotMigration } from '../supabase/inplace/prepare-pilot-batch.mjs';
+import { ownerStreamTemplate, renderInplaceStreams } from '../supabase/inplace/prepare-streams.mjs';
 
 const prepared = new URL('../.multiuser-prepared/', import.meta.url);
 const personal = new URL('../.phase5d-prepared/', import.meta.url);
@@ -103,14 +104,14 @@ try {
     await asUser(alice, tx => upload(tx, 'before-upgrade', [{ table: 'transactions', op: 'PUT', id: '60000000-0000-4000-8000-000000000001', data: {
       user_id: alice, account_id: cash, type: 'income', amount_cents: 9999, note: 'Original ledger before upgrade',
     } }]));
-    const realBatch = await readFile(new URL('../.inplace-prepared/pilot-database.sql', import.meta.url), 'utf8');
-    await assert.rejects(database.exec(realBatch), /Preflight failed: .*catalog/);
-    await database.exec('rollback');
-    assert.equal(await value(database, "select to_regclass('expense_private.workspace_members') is null as value"), true);
     const migration = await readFile(new URL('../supabase/inplace/prepare-upgrade.sql', import.meta.url), 'utf8');
     const checks = `select true as backup_catalog_matches, true as publication_matches, true as replication_role_matches,
       true as owner_access_matches, true as private_storage_matches, 0 as receipt_objects_now, 0 as receipt_objects_in_backup`;
     const ownerHash = createHash('sha256').update(alice).digest('hex');
+    const driftedCatalog = checks.replace('true as backup_catalog_matches', 'false as backup_catalog_matches');
+    await assert.rejects(database.exec(guardPilotMigration(migration, driftedCatalog, ownerHash)), /Preflight failed: .*catalog/);
+    await database.exec('rollback');
+    assert.equal(await value(database, "select to_regclass('expense_private.workspace_members') is null as value"), true);
     await assert.rejects(database.exec(guardPilotMigration(migration, checks, '0'.repeat(64))), /Preflight failed: original owner/);
     await database.exec('rollback');
     assert.equal(await value(database, "select to_regclass('expense_private.workspace_members') is null as value"), true);
@@ -147,7 +148,7 @@ try {
     assert.equal(await value(database, "select has_table_privilege('authenticated','expense_private.workspace_members','SELECT') as value"), false);
     assert.equal(await value(database, "select has_table_privilege('powersync_role','expense_private.workspace_members','SELECT') as value"), true);
 
-    const upgradedStream = (await readFile(new URL('../.inplace-prepared/sync-streams.yaml', import.meta.url), 'utf8')).replaceAll('<OWNER_AUTH_UUID>', alice);
+    const upgradedStream = renderInplaceStreams(await ownerStreamTemplate(), alice);
     const publishedColumns = await database.query(`select c.table_schema, c.table_name, c.column_name, c.data_type from information_schema.columns c
        join pg_publication_tables p on p.schemaname=c.table_schema and p.tablename=c.table_name where p.pubname='powersync'`);
     const source = new StaticSchema([{ tag:'default', schemas: ['public', 'expense_private'].map(schema => ({ name: schema,

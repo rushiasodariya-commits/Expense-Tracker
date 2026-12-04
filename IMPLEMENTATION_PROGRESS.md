@@ -145,3 +145,21 @@ The existing Netlify URL now serves the multi-user homepage and its privacy and 
 The public release is live at the existing Netlify URL. The owner reported opening workspace registration and moving Google OAuth to Production. Independent checks confirmed public Google sign-ups are enabled, anonymous Auth is disabled, the deployed app entry, manifest and worker match the verified build, and the updated privacy copy and terms are visible. All 97 precache URLs responded and a mobile-size browser reopened the signed-out app offline using the live worker. Signed-out requests were denied for all 17 ledger tables, the workspace RPCs and PowerSync. The private bucket listing returned no files. The signed-in pilot verified owner access, tester isolation, hosted receipt delivery and sync. The existing Android app had synced balances in the pilot. First-time hosted enrollment and a signed-in Android offline reopen after the public update were not independently exercised. No app or production settings changed during verification. [Public release QA](docs/QA_REPORT.md#public-release-verification)
 
 Prepared an enforced Netlify Content Security Policy for the Android badge obstruction. The update refreshes the PWA's cached headers and preserves the existing app layout and identity. Local desktop and touch-browser runs used Netlify's public badge script and synthetic service responses. The verified ZIP awaits deployment approval. [CSP rollout](supabase/inplace/README.md#android-navigation-csp-update)
+
+## Intelligent Statement Import
+
+The feature branch starts from verified main commit `c63810355d3997de625be995097c432a588ad51a`. Statement parsing, validated review, categorization, duplicate checks, reimbursements, batch recovery, reporting and isolated PostgreSQL safeguards are implemented. Production import stays gated behind migration 00010, the six read-only checks and an explicit build flag.
+
+The enabled browser build imported and reclassified a synthetic row offline, retained it through reload and sent its guarded PUT and PATCH after reconnect. The actual database migration and rollback passed on a separate synthetic PostgreSQL fixture. Commit `6ed1f07` is the functional Git checkpoint. The redesign and handover follow in a separate local commit. [Feature workflow and rollout](docs/STATEMENT_IMPORT.md) · [Results](docs/QA_REPORT.md#intelligent-statement-import)
+
+## Workspace redesign
+
+The redesign is separate from the statement-import checkpoint. It adds a common visual system, a desktop navigation rail, accessible mobile entry and edit, clearer ledger and reports, and better organization in Settings and Friends. Local verification covered synthetic Phase 1–5 browser flows, statement imports, offline edits, PostgreSQL migration and rollback, and matched screenshots. The in-place Netlify package preserves the PWA identity and strict CSP with statement import disabled. The next step is manual evaluation in the local demo. Production migration, feature enablement and deployment await approval. [Windows demo and rollout checklist](docs/HANDOVER.md)
+
+## Statement import refinements
+
+The post-testing changes are limited to the import workflow. The parser detects Excel formats by signature and skips known bank metadata, while retaining findings for malformed transactions. The review screen groups suggestions, shows recognized movements and possible expense links, and keeps invalid credits out of spending totals. The original ledger, storage and database guards are reused. Migration 00010, readiness SQL and rollback require no edits. The updated Netlify package keeps statement import disabled. [Demo steps and rollout](docs/HANDOVER.md)
+
+## Final release preparation
+
+Statement names retain the complete available sanitized merchant label. Editing a name keeps financial fields and links intact. Optional recall uses a scoped payment-address digest and device-local preferences. The supplied Netlify fallback has import disabled. After backup and the six live readiness checks, build the enabled ZIP and upload it once to the existing site. [Final release checklist](docs/FINAL_RELEASE.md)

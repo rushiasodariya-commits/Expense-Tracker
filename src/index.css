@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./workspace.css";
 @import "./phase-one.css";
+@import "./design-system.css";
 
 @theme {
   /* ── Pastel Dark Theme ── */
@@ -138,3 +139,22 @@
     }
   }
 }
+.expense-update {
+  position: fixed;
+  z-index: 80;
+  inset: max(1rem, env(safe-area-inset-top)) 1rem auto;
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  padding: .75rem;
+  border-radius: .75rem;
+  background: #080a09;
+  color: #fff;
+  border: 1px solid #586460;
+}
+
+.expense-update button { color: inherit; }

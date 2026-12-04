@@ -27,6 +27,21 @@ export default function ConfigurationModal({ open, onOpenChange }: { open: boole
   const [isSaving, setIsSaving] = useState(false);
 
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [checkResult, setCheckResult] = useState('');
+
+  async function checkLocalDatabase() {
+    setChecking(true);
+    setCheckResult('');
+    try {
+      const result = await powerSync.getOptional<{ quick_check: string }>('PRAGMA quick_check(1)');
+      setCheckResult(result?.quick_check === 'ok' ? 'Local database integrity check passed.' : 'The local database reported an integrity problem.');
+    } catch {
+      setCheckResult('The local database check could not run on this device.');
+    } finally {
+      setChecking(false);
+    }
+  }
 
   const handleSave = async () => {
     setError('');
@@ -73,15 +88,15 @@ export default function ConfigurationModal({ open, onOpenChange }: { open: boole
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet p-6 pb-10 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom duration-300">
+        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet settings-manager data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom duration-300">
           <Dialog.Description className="sr-only">Choose display currency and accent.</Dialog.Description>
-          {error && <p role="alert" className="phase-negative">{error}</p>}
-          <div className="flex items-center justify-between mb-6">
+          <div className="settings-manager-title">
             <Dialog.Title className="text-lg font-bold text-p-text">Configuration</Dialog.Title>
-            <Dialog.Close aria-label="Close" className="icon-btn-hit w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center hover:bg-white/10 transition-colors">
+            <Dialog.Close aria-label="Close" className="phase-icon-button">
               <X size={16} aria-hidden="true" className="text-p-text-sub" />
             </Dialog.Close>
           </div>
+          {error && <p role="alert" className="phase-negative">{error}</p>}
 
           <div className="flex flex-col gap-6">
             {/* Currency */}
@@ -95,7 +110,8 @@ export default function ConfigurationModal({ open, onOpenChange }: { open: boole
                   <button
                     key={symbol}
                     onClick={() => setTempCurrency(symbol)}
-                    className={`flex-1 py-3 rounded-2xl border text-sm font-semibold transition-all ${
+                    aria-pressed={tempCurrency === symbol}
+                    className={`flex-1 py-2 rounded-xl border text-sm font-semibold transition-all ${
                       tempCurrency === symbol
                         ? 'border-p-primary-border bg-p-primary-dim text-p-primary'
                         : 'border-p-outline text-p-text-sub hover:text-p-text'
@@ -114,7 +130,7 @@ export default function ConfigurationModal({ open, onOpenChange }: { open: boole
                 <Palette size={16} className="text-p-primary" />
                 <h4 className="font-semibold text-sm">Interface Accent</h4>
               </div>
-              <div className="flex gap-4">
+              <div className="flex flex-wrap gap-2">
                 {ACCENTS.map(({ name, color }) => (
                   <button
                     key={name}
@@ -123,12 +139,10 @@ export default function ConfigurationModal({ open, onOpenChange }: { open: boole
                       if (color) document.documentElement.style.setProperty('--custom-accent', color);
                       else document.documentElement.style.removeProperty('--custom-accent');
                     }}
-                    title={name}
-                    className={`w-10 h-10 rounded-full border-2 transition-all ${
-                      tempColor === color ? 'border-white scale-110' : 'border-transparent opacity-60 hover:opacity-100 hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: color || '#a7ebc7' }}
-                  />
+                    aria-label={name}
+                    aria-pressed={tempColor === color}
+                    className="settings-accent"
+                  ><span style={{ backgroundColor: color || '#a7ebc7' }} /></button>
                 ))}
               </div>
             </div>
@@ -141,21 +155,23 @@ export default function ConfigurationModal({ open, onOpenChange }: { open: boole
               </div>
               <div className="flex gap-2">
                 <button
-                  onClick={() => alert('Local schema validation passed. All nodes synchronized.')}
-                  className="w-full py-3.5 rounded-2xl border border-p-outline bg-p-surface hover:bg-p-surface-high text-sm font-medium transition-colors"
+                  onClick={() => void checkLocalDatabase()}
+                  disabled={checking}
+                  className="phase-chip flex-1"
                 >
-                  Validate Local Schema
+                  {checking ? 'Checking local database…' : 'Validate Local Schema'}
                 </button>
                 <button
                   onClick={() => {
                     useUIStore.getState().setHasSeenTutorial(false);
                     onOpenChange(false);
                   }}
-                  className="w-full py-3.5 rounded-2xl border border-p-outline bg-p-surface hover:bg-p-surface-high text-sm font-medium transition-colors"
+                  className="phase-chip flex-1"
                 >
                   Replay Tutorial
                 </button>
               </div>
+              {checkResult && <p className="phase-muted settings-manager-status" role="status">{checkResult}</p>}
             </div>
 
             <div className="pt-2">

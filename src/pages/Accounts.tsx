@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Plus, Trash2, BarChart3, Wallet, Tag, Settings, LogOut, ChevronRight, Database, FileSpreadsheet, Receipt, Sparkles
+  Plus, Trash2, BarChart3, Wallet, Tag, Settings, LogOut, ChevronRight, Database, FileSpreadsheet, Receipt, Sparkles,
+  ArrowLeftRight, CalendarDays, HandCoins, Luggage, Repeat, Users, type LucideIcon,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase/client';
 import { useAccounts, useBudgets, useCategories } from '../lib/hooks/queries';
@@ -15,25 +16,25 @@ import { useOwnerPreferences } from '../lib/ownerPreferences';
 import BackupPanel from '../components/BackupPanel';
 import PhaseSettings from '../components/PhaseSettings';
 
-import { CATEGORY_ICONS, CAT_COLORS } from '../lib/constants';
+import { CATEGORY_ICONS } from '../lib/constants';
+import { statementImportEnabled } from '../lib/statements/availability';
+import './settings-design.css';
 
 // ─── Section header ───────────────────────────────────────────────────────────
-function SectionHeader({ icon: Icon, title, count, onAdd }: { icon: any; title: string; count?: number; onAdd: () => void }) {
+function SectionHeader({ icon: Icon, title, count, onAdd }: { icon: LucideIcon; title: string; count?: number; onAdd: () => void }) {
   return (
-    <div className="flex items-center justify-between mb-4">
-      <div className="flex items-center gap-2.5">
-        <Icon size={17} className="text-p-primary" />
-        <span className="font-semibold text-[15px] tracking-tight">{title}</span>
+    <div className="settings-section-heading">
+      <div className="flex items-center gap-2">
+        <span className="settings-icon"><Icon size={17} aria-hidden="true" /></span>
+        <h2>{title}</h2>
         {count !== undefined && (
-          <span className="text-[10px] font-bold text-p-text-sub bg-white/[0.06] border border-p-outline px-2 py-0.5 rounded-full">
-            {count}
-          </span>
+          <span className="settings-section-summary">({count})</span>
         )}
       </div>
       <button
         aria-label={`Manage ${title.toLowerCase()}`}
         onClick={onAdd}
-        className="w-8 h-8 rounded-full bg-p-primary-dim border border-p-primary-border text-p-primary flex items-center justify-center hover:brightness-110 transition-all"
+        className="phase-icon-button"
       >
         <Plus size={16} />
       </button>
@@ -48,6 +49,16 @@ import DangerZone from '../components/core/DangerZone';
 import ReceiptPresetsManager from '../components/core/ReceiptPresetsManager';
 
 import SyncStatusBadge from '../components/core/SyncStatusBadge';
+
+const paymentTools = [
+  ['/automation', 'Payment import', Receipt],
+  ['/reconciliation', 'Balance reconciliation', ArrowLeftRight],
+  ['/subscriptions', 'Subscriptions', Repeat],
+  ['/friends', 'Friends', Users],
+  ['/trips', 'Trips and events', Luggage],
+  ['/savings', 'Savings goals', HandCoins],
+  ['/calendar', 'Expense calendar', CalendarDays],
+] as const;
 
 function AccountTotal({ id, name, currency, hidden }: { id: string; name: string; currency: string; hidden: boolean }) {
   const { data } = useAccountBalance(id);
@@ -94,7 +105,7 @@ export default function Accounts() {
   }, []);
 
   return (
-    <div className="app-page settings pt-safe">
+    <div className="app-page settings settings-page pt-safe">
       {/* Header */}
       <div className="page-heading">
         <div>
@@ -102,30 +113,24 @@ export default function Accounts() {
           {userName && (
             <p className="text-lg font-semibold text-p-primary mt-1">{userName}</p>
           )}
-          <p className="text-sm text-p-text-sub mt-0.5">Accounts, budgets, and preferences</p>
         </div>
         {!isDemo && <button
           onClick={() => useUIStore.getState().setHasSeenTutorial(false)}
-          className="flex items-center gap-1.5 px-3 py-1.5 mt-1 rounded-full bg-p-surface border border-p-outline text-xs font-semibold text-p-text-sub hover:text-p-primary hover:border-p-primary/30 transition-all"
+          className="phase-chip shrink-0"
         >
           <Sparkles size={13} /> App tour
         </button>}
       </div>
 
       <div className="settings-grid">
-        <nav className="p-card p-5" aria-label="Payment tools">
-          <h2 className="font-semibold">Payment tools</h2>
-          <div className="phase-actions">
-            <Link className="phase-chip" to="/automation">Payment import</Link>
-            <Link className="phase-chip" to="/reconciliation">Balance reconciliation</Link>
-            <Link className="phase-chip" to="/subscriptions">Subscriptions</Link>
-            <Link className="phase-chip" to="/friends">Friends</Link>
-            <Link className="phase-chip" to="/trips">Trips and events</Link>
-            <Link className="phase-chip" to="/savings">Savings goals</Link>
-            <Link className="phase-chip" to="/calendar">Expense calendar</Link>
+        <nav className="p-card settings-card" aria-label="Payment tools">
+          <h2>Payment tools</h2>
+          <div className="settings-tools-grid">
+            {statementImportEnabled && <Link className="settings-tool-link" to="/statements"><FileSpreadsheet size={16} aria-hidden="true" />Statement import</Link>}
+            {paymentTools.map(([to, label, Icon]) => <Link key={to} className="settings-tool-link" to={to}><Icon size={16} aria-hidden="true" />{label}</Link>)}
           </div>
         </nav>
-        {panel === 'balances' && <section className="p-card p-5">
+        {panel === 'balances' && <section className="p-card settings-card">
           <h2 className="font-semibold">Account breakdown</h2>
           <p className="phase-muted">Hidden accounts are excluded from available balance and included in spending insights.</p>
           {allAccounts?.map(account => <AccountTotal key={account.id} id={account.id} name={account.name ?? 'Account'} hidden={!!account.is_hidden} currency={currency} />)}
@@ -134,63 +139,57 @@ export default function Accounts() {
         </section>}
 
         {/* Budgets */}
-        <div className="p-card p-5">
+        <section className="p-card settings-card">
           <SectionHeader icon={BarChart3} title="Budgets" count={budgets?.length ?? 0} onAdd={() => setBudgetOpen(true)} />
           {(!budgets || budgets.length === 0) ? (
             <button onClick={() => setBudgetOpen(true)} className="w-full py-4 rounded-2xl border border-dashed border-p-outline text-sm text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all flex items-center justify-center gap-2">
               <Plus size={15} /> Create your first budget
             </button>
           ) : (
-            <div className="flex flex-col">
-              {budgets.slice(0, 3).map((b: any) => (
-                <div key={b.id} className="flex items-center justify-between py-3 border-b border-p-outline last:border-0">
+            <>
+              <ul>{budgets.slice(0, 3).map(b => (
+                <li key={b.id} className="settings-row">
                   <span className="text-sm font-medium">{b.name}</span>
                   <div className="flex items-center gap-2">
-                    {b.is_primary === 1 && <span className="text-[10px] font-bold text-p-primary bg-p-primary-dim border border-p-primary-border px-2 py-0.5 rounded-full">PRIMARY</span>}
-                    <span className="mono-num text-p-text-sub">{formatCurrency(b.target_amount_cents, currency).replace('.00', '')}</span>
+                    {b.is_primary === 1 && <span className="settings-recency">Primary</span>}
+                    <span className="mono-num text-p-text-sub">{formatCurrency(b.target_amount_cents ?? 0, currency, true)}</span>
                   </div>
-                </div>
-              ))}
+                </li>
+              ))}</ul>
               {(budgets.length ?? 0) > 3 && (
-                <button onClick={() => setBudgetOpen(true)} className="text-xs text-p-primary flex items-center gap-1 pt-3">
+                <button onClick={() => setBudgetOpen(true)} className="phase-link gap-1">
                   View all {budgets.length} <ChevronRight size={12} />
                 </button>
               )}
-            </div>
+            </>
           )}
-        </div>
+        </section>
 
         {/* Accounts */}
-        <div className="p-card p-5">
+        <section className="p-card settings-card">
           <SectionHeader icon={Wallet} title="Accounts" count={accounts?.length ?? 0} onAdd={() => setAccountOpen(true)} />
           {(!accounts || accounts.length === 0) ? (
             <button onClick={() => setAccountOpen(true)} className="w-full py-4 rounded-2xl border border-dashed border-p-outline text-sm text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all flex items-center justify-center gap-2">
               <Plus size={15} /> Link your first account
             </button>
           ) : (
-            <div className="flex flex-col">
-              {accounts.slice(0, 3).map((a: any) => (
-                <div key={a.id} className="flex items-center justify-between py-3 border-b border-p-outline last:border-0">
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-p-primary-dim border border-p-primary-border flex items-center justify-center">
-                      <Wallet size={14} className="text-p-primary" />
-                    </div>
-                    <span className="text-sm font-medium">{a.name}</span>
-                  </div>
-                  <span className="mono-num text-p-text-sub">{formatCurrency(a.starting_balance_cents, currency)}</span>
-                </div>
-              ))}
+            <>
+              <ul>{accounts.slice(0, 3).map(a => (
+                <li key={a.id} className="settings-row"><span className="text-sm font-medium">{a.name}</span>
+                  <span className="mono-num text-p-text-sub">{formatCurrency(a.starting_balance_cents ?? 0, currency)}</span>
+                </li>
+              ))}</ul>
               {(accounts.length ?? 0) > 3 && (
-                <button onClick={() => setAccountOpen(true)} className="text-xs text-p-primary flex items-center gap-1 pt-3">
+                <button onClick={() => setAccountOpen(true)} className="phase-link gap-1">
                   View all {accounts.length} <ChevronRight size={12} />
                 </button>
               )}
-            </div>
+            </>
           )}
-        </div>
+        </section>
 
         {/* Categories */}
-        <div className="p-card p-5">
+        <section className="p-card settings-card">
           <SectionHeader icon={Tag} title="Categories" count={categories?.length ?? 0} onAdd={() => setCategoryOpen(true)} />
           {(!categories || categories.length === 0) ? (
             <button onClick={() => setCategoryOpen(true)} className="w-full py-4 rounded-2xl border border-dashed border-p-outline text-sm text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all flex items-center justify-center gap-2">
@@ -198,28 +197,28 @@ export default function Accounts() {
             </button>
           ) : (
             <div className="flex flex-wrap gap-2">
-              {categories.slice(0, 8).map((c: any, idx: number) => {
-                const col = CAT_COLORS[idx % CAT_COLORS.length];
+              {categories.slice(0, 8).map(c => {
                 const IconEntry = CATEGORY_ICONS.find(i => i.name === c.icon);
                 const IconEl = IconEntry?.Icon;
                 return (
-                  <span key={c.id} className="flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1.5 rounded-full" style={{ background: col.bg, color: col.text, border: `1px solid ${col.border}` }}>
-                    {IconEl && <IconEl size={12} />}
+                  <span key={c.id} className="settings-category">
+                    {IconEl && <IconEl size={14} aria-hidden="true" />}
                     {c.name}
                   </span>
                 );
               })}
               {(categories.length ?? 0) > 8 && (
-                <button onClick={() => setCategoryOpen(true)} className="text-[12px] text-p-primary px-3 py-1.5 rounded-full bg-p-primary-dim border border-p-primary-border">
+                <button onClick={() => setCategoryOpen(true)} className="phase-chip">
                   +{(categories.length ?? 0) - 8} more
                 </button>
               )}
             </div>
           )}
-        </div>
+        </section>
 
         {/* System settings */}
-        <div className="settings-actions p-card overflow-hidden">
+        <section className="settings-actions settings-card settings-action-list p-card overflow-hidden">
+          <h2>Data and sync</h2>
           <button onClick={() => setImportOpen(true)} className="w-full flex items-center justify-between p-5 border-b border-p-outline hover:bg-p-surface-high transition-colors group">
             <div className="flex items-center gap-3">
               <FileSpreadsheet size={17} className="text-p-text-sub group-hover:text-p-primary transition-colors" />
@@ -255,7 +254,7 @@ export default function Accounts() {
             </div>
             <ChevronRight size={15} className="text-p-rose/50" />
           </button>
-        </div>
+        </section>
 
         {/* Sign out */}
         {!isDemo && <button
@@ -269,7 +268,7 @@ export default function Accounts() {
       </div>
 
       <div className="settings-grid mt-4">
-        <div><PhaseSettings /></div>
+        <div className="grid gap-3"><PhaseSettings /></div>
         <div><BackupPanel /><Link className="phase-link" to="/friends?side=receivable">Friends balances</Link></div>
       </div>
 

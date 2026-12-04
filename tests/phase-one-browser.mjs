@@ -5,8 +5,9 @@ import { checkPhaseTwo } from './phase-two-flow.mjs';
 import { checkPhaseThree } from './phase-three-flow.mjs';
 import { checkPhaseFour } from './phase-four-flow.mjs';
 import { checkFinalAudit } from './final-audit-flow.mjs';
+import { checkStatementImport } from './statement-import-flow.mjs';
 
-const targets = await (await fetch('http://127.0.0.1:9227/json/list')).json();
+const targets = await (await fetch('http://127.0.0.1:' + (process.env.EXPENSE_BROWSER_PORT ?? '9227') + '/json/list')).json();
 const target = targets.find(item => item.type === 'page');
 assert.ok(target, 'A local debugging tab is required.');
 const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -78,7 +79,11 @@ try {
   await call('Runtime.enable');
   await call('Network.enable');
   await size(390);
-  if (process.env.EXPENSE_FINAL_AUDIT) {
+  if (process.env.EXPENSE_STATEMENTS) {
+    await checkStatementImport({ call, js, until, click, button, root, size });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(remoteRequests, []);
+  } else if (process.env.EXPENSE_FINAL_AUDIT) {
     await checkFinalAudit({ call, js, until, click, button, root, size });
     assert.deepEqual(errors, []);
     assert.deepEqual(remoteRequests, []);
@@ -116,7 +121,7 @@ try {
   await until("document.querySelector('.phase-total')?.textContent.includes('₹')");
   const balancePaise = "Math.round(Number((document.querySelector('.phase-total')?.textContent ?? '').replace(/[^0-9.-]/g, '')) * 100)";
   const startingBalance = await js(balancePaise);
-  assert.equal(await js("getComputedStyle(document.querySelector('.phase-hero')).backgroundColor"), 'rgb(25, 44, 41)');
+  assert.equal(await js("getComputedStyle(document.querySelector('.phase-hero')).backgroundColor"), 'rgb(24, 53, 45)');
   await save('dashboard-390-dark');
   await click('Hide amounts');
   assert.equal(await js("document.querySelector('.phase-total').textContent"), '••••');

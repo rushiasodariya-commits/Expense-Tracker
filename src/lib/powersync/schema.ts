@@ -1,5 +1,6 @@
 import { column, Schema, Table } from '@powersync/web';
 import { phaseThreeTables } from '../phaseThreeSchema';
+import { statementImportEnabled } from '../statements/availability';
 
 const userSettings = new Table({
   user_id: column.text,
@@ -44,7 +45,7 @@ const transactions = new Table({
   debt_id: column.text,
   note: column.text,
   created_at: column.text
-});
+}, { trackPrevious: statementImportEnabled ? { columns: ['note'] } : false });
 
 const subscriptions = new Table({
   user_id: column.text,
