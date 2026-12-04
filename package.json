@@ -1,7 +1,7 @@
 {
   "name": "expense-tracker",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,8 @@
     "release:production": "npm run build -- --mode netlify-inplace && node supabase/multiuser/check-release.mjs --netlify-inplace",
     "release:preview": "npm run build -- --mode netlify-preview && node supabase/multiuser/check-release.mjs --netlify-preview",
     "release:fixture": "npm run build -- --mode netlify-fixture && node supabase/multiuser/check-release.mjs --netlify-fixture",
+    "android:demo": "npm run build -- --mode android-demo && cap sync android",
+    "android:prepare": "npm run build -- --mode android-production && cap sync android",
     "rehearsal": "vite --mode rehearsal --host localhost --port 5180 --strictPort",
     "inplace:verify": "vite --mode inplace --host localhost --port 5182 --strictPort",
     "inplace:build": "npm run build -- --mode inplace && node supabase/multiuser/check-release.mjs --inplace",
@@ -24,6 +26,8 @@
     "multiuser:build": "npm run build -- --mode multiuser && node supabase/multiuser/check-release.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
     "@hookform/resolvers": "^5.9.1",
     "@journeyapps/wa-sqlite": "^2.0.4",
     "@powersync/web": "^2.3.0",
@@ -66,10 +70,14 @@
     "zustand": "^5.0.15"
   },
   "overrides": {
-    "workbox-build": { "glob": "14.0.6" },
+    "@capacitor/cli": { "tar": "8.0.2" },
+    "workbox-build": {
+      "glob": "14.0.6"
+    },
     "terser": "5.51.3"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.6.3",
     "@electric-sql/pglite": "0.6.1",
     "@powersync/service-sync-rules": "0.45.1",
     "@tailwindcss/vite": "^4.3.3",

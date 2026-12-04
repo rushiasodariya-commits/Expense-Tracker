@@ -1,5 +1,28 @@
 # Expense Tracker implementation progress
 
+## Android UPI release
+
+Updated 4 December 2026. Development branch is `feature/android-upi-inbox`. The rollback checkpoint is `b270f7a8d9cf4f238b67f16a9008c3b0c699d351`. GitHub default branch and the live Netlify release marker both reported that commit. The marker returned HTTP 200 and `Cache-Control: no-store`. GitHub's Netlify integration and branch deployment checks are already configured.
+
+| Block | Status |
+| --- | --- |
+| 1. Baseline and Android | Baseline audited. Capacitor project, bundled web assets, encrypted native Google PKCE storage and Android preview workflow are in the checkout. Google sign-in on a handset still needs verification. |
+| 2. Capture and Inbox | App allow-list, opt-in controls, encrypted local queue, payment-status transitions, and web and Android inbox are implemented. PostgreSQL fixtures passed capture replay, owner isolation and out-of-order reversal cases. |
+| 3. Classification and sync | The shared ledger handles explicit review, paise allocation, settlements, refunds, adjustments, transfer legs and duplicate checks. PostgreSQL fixtures passed atomic repeat confirmation, statement deduplication, manual share accounting and reversal correction. Additional regressions are in progress. |
+| 4. Release | Android SDK and Gradle are installed. APK compilation and web release verification are in progress. No Android-capable release or UPI migrations have been deployed. |
+
+The verified React checkout uses Supabase Google PKCE, owner-specific PowerSync SQLite stores, an atomic ledger upload RPC, separate shared cash and personal postings, loan and refund workflows, and statement identity metadata. The current dashboard uses `src/design-system.css`, and the Netlify build keeps the established PWA cache and storage scope.
+
+The native app has a separate application ID and wraps the same React sources. Its local assets ship with the APK. Google opens in the device browser and returns a PKCE authorization code. Android auth storage and capture storage use Android Keystore encryption. The installation uses its own local workspace and reconnects to the same authenticated Supabase workspace.
+
+The baseline passed lint, TypeScript, 116 unit tests, the fresh and in-place PostgreSQL rehearsals, and the statement integrity suite. The synthetic Netlify fixture build resolved 110 offline resources. The npm audit passed after pinning the Capacitor CLI's tar dependency to a patched version.
+
+Migrations 00011 and 00012 add an owner-scoped inbox, replay IDs, authenticated review endpoints and atomic confirmation of existing ledger records. A downloadable APK, end-to-end staging OAuth, and production validation remain pending. The production Android callback needs a Supabase redirect allow-list entry.
+
+Resume from the last commit on this branch. Run the unit and PostgreSQL tests, the release browser fixture, and the Android workflow. The Android compile uses Java 21, Gradle 8.14.3, SDK 36 and build-tools 35.0.0 and 36.0.0. Verify the APK signature and package identity before distributing.
+
+## Previous release history
+
 Last updated 30 November 2026.
 
 | Phase | Status | Scope |

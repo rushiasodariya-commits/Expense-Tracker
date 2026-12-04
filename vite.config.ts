@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import path from 'path';
-import { cloudInPlaceEnvironment, cloudReleaseCommit, fixtureMode, previewMode, productionMode, productionProject } from './supabase/inplace/cloud-release.mjs';
+import { cloudInPlaceEnvironment, cloudReleaseCommit, fixtureMode, previewMode, productionBrowserEnvironment, productionMode, productionProject } from './supabase/inplace/cloud-release.mjs';
 
 const getBasePath = () => {
   if (process.env.GITHUB_REPOSITORY) {
@@ -28,15 +28,17 @@ export default defineConfig(({ mode, command, isPreview }) => {
   const fixture = mode === 'inplace-fixture' || mode === 'inplace-legacy-fixture';
   const cloudInPlace = mode === productionMode || mode === fixtureMode;
   const cloudPreview = mode === previewMode;
+  const androidProduction = mode === 'android-production';
+  const android = androidProduction || mode === 'android-demo';
   const cloudBuild = command === 'build' && (cloudInPlace || cloudPreview);
   const release = cloudBuild ? cloudReleaseCommit(mode) : undefined;
-  const cloudValues = cloudInPlace && !isPreview ? cloudInPlaceEnvironment(mode) : undefined;
+  const cloudValues = androidProduction ? productionBrowserEnvironment() : cloudInPlace && !isPreview ? cloudInPlaceEnvironment(mode) : undefined;
   const personalBackend = rehearsal || inplace;
   const rehearsalEnv = path.resolve(import.meta.dirname, '.phase5d-local');
   const multiuserEnv = path.resolve(import.meta.dirname, '.multiuser-local');
   const fixtureEnv = path.resolve(import.meta.dirname, '.inplace-local');
   const envDir = fixture ? fixtureEnv : multiuser ? multiuserEnv : personalBackend ? rehearsalEnv :
-    mode === 'demo' || mode === 'test' || cloudInPlace || cloudPreview || process.env.EXPENSE_TRACKER_CONFIG_FREE_BUILD === '1' ? false : undefined;
+    mode === 'demo' || mode === 'test' || cloudInPlace || cloudPreview || android || process.env.EXPENSE_TRACKER_CONFIG_FREE_BUILD === '1' ? false : undefined;
   let netlifyHeaders: string | undefined;
   if (personalBackend && !isPreview) {
     if (inplace && Object.keys(process.env).some(key => key.startsWith('VITE_'))) {
@@ -100,17 +102,18 @@ export default defineConfig(({ mode, command, isPreview }) => {
     }
   }
   const headersRevision = netlifyHeaders && createHash('sha256').update(netlifyHeaders).digest('hex').slice(0, 16);
-  const statementImport = mode === 'demo' || cloudPreview || cloudValues?.VITE_STATEMENT_IMPORT_ENABLED === 'true' || (envDir !== false &&
+  const statementImport = mode === 'demo' || mode === 'android-demo' || cloudPreview || cloudValues?.VITE_STATEMENT_IMPORT_ENABLED === 'true' || (envDir !== false &&
     loadEnv(mode, envDir ?? import.meta.dirname, 'VITE_STATEMENT_IMPORT_ENABLED').VITE_STATEMENT_IMPORT_ENABLED === 'true');
   return {
-  base: personalBackend || multiuser || fixture || cloudInPlace || cloudPreview ? '/' : getBasePath(),
+  base: personalBackend || multiuser || fixture || cloudInPlace || cloudPreview || android ? '/' : getBasePath(),
   envDir,
-  ...(cloudInPlace || cloudPreview ? { envPrefix: [] } : {}),
+  ...(cloudInPlace || cloudPreview || android ? { envPrefix: [] } : {}),
   define: {
     __STATEMENT_IMPORT_ENABLED__: JSON.stringify(statementImport),
     ...Object.fromEntries(Object.entries(cloudValues ?? {}).map(([key, value]) => [`import.meta.env.${key}`, JSON.stringify(value)])),
   },
   ...(cloudBuild ? { build: { outDir: 'netlify-publish', emptyOutDir: true } } : {}),
+  ...(android ? { build: { outDir: 'android-web', emptyOutDir: true } } : {}),
   ...(rehearsal && command === 'build' ? { build: { outDir: '.phase5d-app' } } : {}),
   ...(multiuser && command === 'build' ? { build: { outDir: '.multiuser-app' } } : {}),
   ...(inplace && command === 'build' ? { build: { outDir: '.inplace-app' } } : {}),
@@ -118,9 +121,17 @@ export default defineConfig(({ mode, command, isPreview }) => {
   plugins: [
     tailwindcss(),
     react(),
-    (multiuser || inplace || fixture || cloudBuild) && {
+    (multiuser || inplace || fixture || cloudBuild || android) && {
       name: 'expense-tracker-release-files',
       transformIndexHtml() {
+        if (android) {
+          const connections = cloudValues ? [new URL(cloudValues.VITE_SUPABASE_URL).origin,
+            new URL(cloudValues.VITE_POWERSYNC_URL).origin, 'wss://' + new URL(cloudValues.VITE_POWERSYNC_URL).host] : [];
+          return [{ tag: 'meta', injectTo: 'head-prepend', attrs: { 'http-equiv': 'Content-Security-Policy', content:
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+            "worker-src 'self' blob:; connect-src 'self' blob: https://cdn.jsdelivr.net " + connections.join(' ') +
+            "; object-src 'none'; base-uri 'self'; form-action 'none'" } }];
+        }
         return release ? [{ tag: 'meta', attrs: { name: 'expense-tracker-release', content: release } }] : [];
       },
       async generateBundle() {
@@ -129,7 +140,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
         if (release) this.emitFile({ type: 'asset', fileName: 'release.json', source: JSON.stringify({ commit: release, mode }) + '\n' });
       },
     },
-    VitePWA({
+    !android && VitePWA({
       useCredentials: true,
       registerType: 'prompt',
       injectRegister: false,

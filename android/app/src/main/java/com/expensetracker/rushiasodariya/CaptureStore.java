@@ -1,0 +1,249 @@
+package com.expensetracker.rushiasodariya;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.UUID;
+
+final class CaptureStore extends SQLiteOpenHelper {
+    private static final long DAY = 86_400_000L;
+    private static final Object LOCK = new Object();
+    private static volatile boolean storageProblem;
+    private final ExpenseVault vault;
+
+    CaptureStore(Context context) {
+        super(context.getApplicationContext(), "capture_queue.db", null, 1);
+        vault = new ExpenseVault(context.getApplicationContext());
+    }
+
+    @Override public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE queue (owner TEXT NOT NULL, id TEXT NOT NULL, created INTEGER NOT NULL, " +
+            "expires INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,id))");
+        db.execSQL("CREATE INDEX queue_order ON queue(owner,created)");
+    }
+
+    @Override public void onUpgrade(SQLiteDatabase db, int previous, int next) {
+        throw new IllegalStateException("Capture queue migration missing");
+    }
+
+    static boolean validOwner(String value) {
+        return value != null && value.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    }
+
+    void bind(String owner, long expiry) throws Exception {
+        synchronized (LOCK) {
+            if (owner == null) {
+                vault.set("capture_session", null);
+                return;
+            }
+            if (!validOwner(owner) || expiry > System.currentTimeMillis() + 31 * DAY) throw new IllegalArgumentException();
+            JSONObject previous = session();
+            long since = owner.equals(previous.optString("owner")) ? previous.optLong("since") : System.currentTimeMillis();
+            vault.set("capture_session", new JSONObject().put("owner", owner).put("expires", expiry).put("since", since).toString());
+        }
+    }
+
+    private JSONObject session() throws Exception {
+        String value = vault.get("capture_session");
+        return value == null ? new JSONObject() : new JSONObject(value);
+    }
+
+    private JSONObject config(String owner) throws Exception {
+        String value = vault.get("capture_preferences_" + owner);
+        return value == null ? new JSONObject().put("enabled", false).put("incoming", true).put("outgoing", true)
+            .put("suggestions", true).put("sources", new JSONArray()).put("accounts", new JSONObject()) : new JSONObject(value);
+    }
+
+    JSONObject state(String owner) throws Exception {
+        synchronized (LOCK) {
+            requireOwner(owner);
+            prune();
+            try (Cursor cursor = getReadableDatabase().rawQuery("SELECT count(*) FROM queue WHERE owner=?", new String[]{ ownerKey(owner) })) {
+                cursor.moveToFirst();
+                return config(owner).put("signedIn", session().optLong("expires") > System.currentTimeMillis())
+                    .put("queued", cursor.getInt(0)).put("storageProblem", storageProblem);
+            }
+        }
+    }
+
+    void configure(String owner, JSONObject wanted) throws Exception {
+        synchronized (LOCK) {
+            requireOwner(owner);
+            JSONArray sources = new JSONArray();
+            JSONArray requested = wanted.optJSONArray("sources");
+            if (requested != null) {
+                for (int i = 0; i < requested.length(); i++) {
+                    String source = requested.getString(i);
+                    if (!PaymentNotice.supports(source) || sources.toString().contains(source)) throw new IllegalArgumentException();
+                    sources.put(source);
+                }
+            }
+            boolean incoming = wanted.optBoolean("incoming");
+            boolean outgoing = wanted.optBoolean("outgoing");
+            boolean enabled = wanted.optBoolean("enabled");
+            if (enabled && (sources.length() == 0 || (!incoming && !outgoing))) throw new IllegalArgumentException();
+            JSONObject accounts = new JSONObject();
+            JSONObject requestedAccounts = wanted.optJSONObject("accounts");
+            if (requestedAccounts != null) {
+                if (requestedAccounts.length() > 50) throw new IllegalArgumentException();
+                var keys = requestedAccounts.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    String id = requestedAccounts.getString(key);
+                    if (!key.matches("(?:[a-z0-9.]+)(?:/\\d{4})?") ||
+                        !PaymentNotice.supports(key.split("/")[0]) || !validOwner(id)) throw new IllegalArgumentException();
+                    accounts.put(key, id);
+                }
+            }
+            vault.set("capture_preferences_" + owner, new JSONObject().put("enabled", enabled).put("incoming", incoming)
+                .put("outgoing", outgoing).put("suggestions", wanted.optBoolean("suggestions")).put("sources", sources)
+                .put("accounts", accounts).toString());
+        }
+    }
+
+    String eligibleOwner(String packageName, long posted) throws Exception {
+        synchronized (LOCK) {
+            if (!PaymentNotice.supports(packageName)) return null;
+            JSONObject session = session();
+            String owner = session.optString("owner");
+            return validOwner(owner) && session.optLong("expires") > System.currentTimeMillis() &&
+                posted >= session.optLong("since") && selected(config(owner), packageName) ? owner : null;
+        }
+    }
+
+    private static boolean selected(JSONObject config, String packageName) {
+        if (!config.optBoolean("enabled")) return false;
+        JSONArray sources = config.optJSONArray("sources");
+        if (sources == null) return false;
+        for (int i = 0; i < sources.length(); i++) if (packageName.equals(sources.optString(i))) return true;
+        return false;
+    }
+
+    boolean enqueue(String owner, String source, String notificationKey, long posted, PaymentNotice.Payment payment) throws Exception {
+        synchronized (LOCK) {
+            if (!owner.equals(eligibleOwner(source, posted))) return false;
+            JSONObject config = config(owner);
+            if ((!"incoming".equals(payment.direction()) && !config.optBoolean("outgoing")) ||
+                (!"outgoing".equals(payment.direction()) && !config.optBoolean("incoming"))) return false;
+            String device = vault.get("capture_device");
+            if (device == null) {
+                device = UUID.randomUUID().toString();
+                vault.set("capture_device", device);
+            }
+            String ownerKey = ownerKey(owner);
+            String captureKey = hash(device + "|" + source + "|" + notificationKey);
+            long now = System.currentTimeMillis();
+            JSONObject event = new JSONObject().put("source", source).put("capture_key", captureKey)
+                .put("posted_at", Instant.ofEpochMilli(posted).toString())
+                .put("direction", payment.direction()).put("kind", payment.kind()).put("status", payment.status())
+                .put("debit", payment.debit()).put("confidence", payment.confidence())
+                .put("amount_cents", nullable(payment.amount())).put("party", nullable(payment.party()))
+                .put("account_suffix", nullable(payment.suffix())).put("reference", nullable(payment.reference()))
+                .put("original_reference", nullable(payment.originalReference())).put("occurred_on", nullable(payment.day()))
+                .put("occurred_at", nullable(payment.occurredAt()));
+            String id = hash(event.toString());
+            event.put("id", id).put("detected_at", Instant.ofEpochMilli(now).toString());
+
+            prune();
+            SQLiteDatabase db = getWritableDatabase();
+            try (Cursor cursor = db.rawQuery("SELECT count(*) FROM queue", null)) {
+                cursor.moveToFirst();
+                if (cursor.getInt(0) >= 2000) {
+                    storageProblem = true;
+                    return false;
+                }
+            }
+            boolean temporary = payment.status().equals("failed") || payment.status().equals("cancelled");
+            ContentValues row = new ContentValues();
+            row.put("owner", ownerKey);
+            row.put("id", id);
+            row.put("created", now);
+            row.put("expires", temporary ? now + 3 * DAY : Long.MAX_VALUE);
+            row.put("payload", vault.encrypt(ownerKey + id, event.toString()));
+            long inserted = db.insertWithOnConflict("queue", null, row, SQLiteDatabase.CONFLICT_IGNORE);
+            storageProblem = false;
+            return inserted != -1;
+        }
+    }
+
+    JSONArray pending(String owner) throws Exception {
+        synchronized (LOCK) {
+            requireOwner(owner);
+            prune();
+            String ownerKey = ownerKey(owner);
+            JSONArray events = new JSONArray();
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT id,payload FROM queue WHERE owner=? ORDER BY created,id LIMIT 100", new String[]{ ownerKey })) {
+                while (cursor.moveToNext()) {
+                    events.put(new JSONObject(vault.decrypt(ownerKey + cursor.getString(0), cursor.getString(1))));
+                }
+            }
+            return events;
+        }
+    }
+
+    void acknowledge(String owner, JSONArray ids) throws Exception {
+        synchronized (LOCK) {
+            requireOwner(owner);
+            if (ids.length() > 100) throw new IllegalArgumentException();
+            String ownerKey = ownerKey(owner);
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransaction();
+            try {
+                for (int i = 0; i < ids.length(); i++) {
+                    String id = ids.getString(i);
+                    if (!id.matches("[0-9a-f]{64}")) throw new IllegalArgumentException();
+                    db.delete("queue", "owner=? AND id=?", new String[]{ ownerKey, id });
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            storageProblem = false;
+        }
+    }
+
+    void clear(String owner) throws Exception {
+        synchronized (LOCK) {
+            requireOwner(owner);
+            vault.set("capture_preferences_" + owner, null);
+            getWritableDatabase().delete("queue", "owner=?", new String[]{ ownerKey(owner) });
+            storageProblem = false;
+        }
+    }
+
+    static void recordStorageProblem() {
+        storageProblem = true;
+    }
+
+    private void requireOwner(String owner) throws Exception {
+        if (!validOwner(owner) || !owner.equals(session().optString("owner"))) throw new IllegalStateException("Workspace unavailable");
+    }
+
+    private void prune() {
+        getWritableDatabase().delete("queue", "expires<=?", new String[]{ String.valueOf(System.currentTimeMillis()) });
+    }
+
+    private static Object nullable(Object value) {
+        return value == null ? JSONObject.NULL : value;
+    }
+
+    private static String ownerKey(String owner) throws Exception {
+        return hash("expense-queue-owner:" + owner);
+    }
+
+    private static String hash(String text) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+        StringBuilder result = new StringBuilder(64);
+        for (byte value : digest) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+        return result.toString();
+    }
+}

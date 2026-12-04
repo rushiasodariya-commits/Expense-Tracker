@@ -1,0 +1,49 @@
+name: Android APK
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: npm ci --include=dev
+      - run: npm run android:demo
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+      - run: bash gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
+        working-directory: android
+      - name: Verify and label preview APK
+        run: |
+          mkdir -p android-artifacts
+          file="Expense-Tracker-2.0.0-preview-${GITHUB_SHA::12}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "android-artifacts/$file"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "android-artifacts/$file"
+          (cd android-artifacts && sha256sum "$file" > "$file.sha256")
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: expense-tracker-android-preview
+          path: android-artifacts/
+          retention-days: 14
+          if-no-files-found: error
