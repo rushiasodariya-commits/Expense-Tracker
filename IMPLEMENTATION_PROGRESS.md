@@ -9,7 +9,7 @@ Updated 4 December 2026. Development branch is `feature/android-upi-inbox`. The 
 | 1. Baseline and Android | Android preview and release candidate compiled. Native unit tests and Android lint passed. Google sign-in on a handset still needs verification. |
 | 2. Capture and Inbox | App allow-list, opt-in controls, encrypted local queue, payment-status transitions, and web and Android inbox are implemented. PostgreSQL fixtures passed capture replay, owner isolation and out-of-order reversal cases. |
 | 3. Classification and sync | PostgreSQL fixtures validate repeat confirmation, statement deduplication, paise allocation, settlement, late reversal, provisional debit reclassification, partial refunds, transfers and loan recovery. |
-| 4. Release | Signed Android APKs and checksums are in the ignored `android-artifacts/` directory. Local release verification passed lint, TypeScript, 127 Vitest tests, PostgreSQL rehearsals and the npm audit. Browser release checks and remote CI are recorded below as they complete. |
+| 4. Release | Signed APKs and checksums are in `android-artifacts/`. Local checks passed lint, TypeScript, 127 Vitest tests, Android lint and 10 parser tests, PostgreSQL rehearsals and the npm audit. Desktop and mobile browser fixtures passed inbox review, offline PWA upgrade and a desktop rollback. |
 
 The verified React checkout uses Supabase Google PKCE, owner-specific PowerSync SQLite stores, an atomic ledger upload RPC, separate shared cash and personal postings, loan and refund workflows, and statement identity metadata. The current dashboard uses `src/design-system.css`, and the Netlify build keeps the established PWA cache and storage scope.
 
@@ -19,7 +19,7 @@ The baseline passed lint, TypeScript, 116 unit tests, the fresh and in-place Pos
 
 Migrations 00011 and 00012 add an owner-scoped inbox, replay IDs, authenticated review endpoints and atomic confirmation of existing ledger records. Production still runs `b270f7a`. Owner-authorized Supabase access is required for the hosted migration rehearsal, production changes and exact Android OAuth callback. Physical-device capture, permission revocation and background behavior await a handset.
 
-The last feature checkpoints are `1256d7f` for Android and `6b54c4d` for the inbox and ledger. The subsequent release checkpoint adds late-debit correction, regression fixtures, signing and the [Android release runbook](docs/ANDROID_UPI_RELEASE.md). The release signer uses the Windows account’s encrypted signing store. Signature, package and version checks passed, along with 10 Android parser tests.
+The feature checkpoints are `1256d7f` for Android, `6b54c4d` for the inbox and ledger, and `b1bdfd9` for late-debit correction, regression fixtures, signing and the [Android release runbook](docs/ANDROID_UPI_RELEASE.md). The browser checkpoint preserves the same app sources and records the verified Home-to-Inbox path. The release signer uses the Windows account’s encrypted signing store. APK alignment, signature, package and version checks passed.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -27,7 +27,9 @@ The last feature checkpoints are `1256d7f` for Android and `6b54c4d` for the inb
 | `Expense-Tracker-2.0.0-preview.apk` | `9251c8d22bfae4fe855de0df72f9d1269a9fd8fc2663ff09f233fda92bff5ae0` |
 | Release signer certificate | `52c68231681f1147529e9d4c268a254f464d3752beb84376d49d043cb9cf18a0` |
 
-Next release steps are to verify the draft PR and Netlify preview, run the hosted backend rehearsal, then confirm Android Google sign-in and the physical-device checklist. The tested native toolchain is Java 21, Gradle 8.14.3, SDK 36 and Build Tools 35.0.0 and 36.0.0. Keep the production label and APK distribution pending until those checks pass.
+The local Netlify production build passed the release validator with 115 offline resources. The live release marker reported `b270f7a`, returned HTTP 200 with `no-store`, and the existing Supabase project reported Google sign-in enabled. Browser fixtures cover database and session retention, a queued offline write, and the reviewed ₹1,200 split into ₹350 personal expense and ₹850 receivables. The [GitHub feature branch](https://github.com/rushiasodariya-commits/Expense-Tracker/tree/feature/android-upi-inbox) mirrors the implementation.
+
+Next release steps are to verify the draft PR and Netlify preview, run the hosted backend rehearsal, then confirm Android Google sign-in and the physical-device checklist. The tested native toolchain is Java 21, Gradle 8.14.3, SDK 36 and Build Tools 35.0.0 and 36.0.0. Keep production publishing and general APK distribution pending until those checks pass.
 
 ## Previous release history
 

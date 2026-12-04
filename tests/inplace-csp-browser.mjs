@@ -353,7 +353,9 @@ async function checkUpgrade(page, context) {
     await upgraded.locator(`meta[name="expense-tracker-release"][content="${release(oldHtml)}"]`).waitFor({ state: 'attached' });
     await upgraded.locator('span').getByText(accountName, { exact: true }).first().waitFor();
     assert.equal(await upgraded.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
-    assert.equal(requests.uploads, 1);
+    const accountWrites = captured.flat().filter(change =>
+      change.table === 'accounts' && change.data.name === accountName && change.data.user_id === owner);
+    assert.equal(accountWrites.length, 1);
     console.log('Publishing the previous package restored its worker and kept the same session and account data.');
   }
 }
@@ -383,7 +385,7 @@ async function checkUpi(page, databaseChunk) {
     return (await database.get('SELECT id FROM accounts WHERE user_id=? AND name=?', [owner, accountName])).id;
   }, { chunk: databaseChunk, owner, friends, accountName, date });
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' }).click();
-  const card = page.getByRole('link', { name: /Transaction Inbox/ });
+  const card = page.locator('.phase-home').getByRole('link', { name: /Transaction Inbox/ });
   await card.waitFor();
   assert.match(await card.innerText(), /1 payment needs attention/);
   assert.match(await page.locator('#total-balance').innerText(), /••/);
@@ -414,6 +416,8 @@ async function checkUpi(page, databaseChunk) {
   assert.deepEqual(plan.postings.map(posting => [posting.account_id, posting.amount_cents]), [[account, 120000], [null, 35000]]);
   assert.deepEqual(JSON.parse(plan.shared_payload).shares.map(share => share.amount), [35000, 25000, 40000, 20000]);
   assert.deepEqual(await page.evaluate(() => window.cspViolations), []);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await page.getByText(accountName, { exact: true }).first().waitFor();
   console.log('UPI Inbox review rendered with the existing theme and sent the exact ₹1,200 split under the authenticated owner.');
 }
 
