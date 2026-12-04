@@ -1,0 +1,53 @@
+.upi-payment,
+.upi-actions {
+  min-width: 0;
+}
+
+.upi-payment {
+  display: grid;
+  gap: .4rem;
+}
+
+.upi-payment-heading {
+  align-items: flex-start;
+  gap: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.upi-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem;
+  margin-top: .5rem;
+}
+
+.upi-share {
+  align-items: end;
+  gap: .75rem;
+}
+
+.upi-sheet {
+  position: fixed;
+  z-index: 80;
+  inset: auto 0 0;
+  max-height: 90dvh;
+  overflow-y: auto;
+  margin-inline: auto;
+  max-width: 38rem;
+  padding: 1.25rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+}
+
+.upi-sheet form {
+  margin-top: 1rem;
+}
+
+.upi-sheet fieldset {
+  min-inline-size: 0;
+}
+
+.upi-field {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+}

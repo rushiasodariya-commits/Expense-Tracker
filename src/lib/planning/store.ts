@@ -74,9 +74,9 @@ async function requireRow(tx: Reader, table: 'accounts' | 'categories' | 'events
   if (!await tx.getOptional('SELECT id FROM ' + table + ' WHERE id=? AND user_id=?', [id, owner])) throw new Error('A selected ledger record is unavailable.');
 }
 
-async function insertShared(tx: Transaction, owner: string, id: string, occurredAt: string, entry: SharedEntry) {
+export async function sharedPostings(owner: string, id: string, occurredAt: string, entry: SharedEntry) {
   assertSharedEntry(entry);
-  await tx.execute('INSERT INTO shared_activity (id,user_id,occurred_at,payload) VALUES (?,?,?,?)', [id, owner, occurredAt, JSON.stringify(entry)]);
+  const postings: Posting[] = [];
   const sign = activitySign(entry);
   const cash = entry.kind === 'settlement'
     ? memberAmount(entry.shares, SELF) - memberAmount(entry.paid, SELF)
@@ -91,7 +91,16 @@ async function insertShared(tx: Transaction, owner: string, id: string, occurred
     const posting: Posting = { id: await stableId(owner + '|shared|' + id + '|' + leg), user_id: owner, account_id: account,
       amount_cents: Math.abs(amount), type, category_id: leg === 'personal' ? entry.category : null, debt_id: null,
       note: writeNote(entry.title, { [key]: [id] }), occurred_at: occurredAt, created_at: new Date().toISOString() };
-    if (leg === 'cash') await validatePostingReferences(tx, posting);
+    postings.push(posting);
+  }
+  return postings;
+}
+
+async function insertShared(tx: Transaction, owner: string, id: string, occurredAt: string, entry: SharedEntry) {
+  const postings = await sharedPostings(owner, id, occurredAt, entry);
+  await tx.execute('INSERT INTO shared_activity (id,user_id,occurred_at,payload) VALUES (?,?,?,?)', [id, owner, occurredAt, JSON.stringify(entry)]);
+  for (const posting of postings) {
+    if (posting.account_id) await validatePostingReferences(tx, posting);
     await insertPosting(tx, posting);
   }
 }
@@ -122,22 +131,23 @@ export async function settleShared(owner: string, id: string, input: { friend: s
     if (await tx.getOptional('SELECT id FROM shared_activity WHERE id=? AND user_id=?', [id, owner])) return;
     await requireRow(tx, 'friends', owner, input.friend);
     if (input.event) await requireRow(tx, 'events', owner, input.event);
-    const activity = await sharedActivity(tx, owner);
-    const scoped = activity.filter(row => !input.event || row.entry.event === input.event);
-    const balance = scoped
-      .reduce((sum, row) => sum + memberAmount(ownerNet(row.entry), input.friend), 0);
-    const historical = scoped.filter(row => localDate(new Date(row.occurred_at)) <= input.day)
-      .reduce((sum, row) => sum + memberAmount(ownerNet(row.entry), input.friend), 0);
-    // A settlement scoped to an event must also be within the actual net amount owed.
-    const net = activity.reduce((sum, row) => sum + memberAmount(ownerNet(row.entry), input.friend), 0);
-    if (!balance || Math.sign(balance) !== input.direction || Math.sign(net) !== input.direction || Math.sign(historical) !== input.direction ||
-        input.amount > Math.min(Math.abs(balance), Math.abs(net), Math.abs(historical))) throw new Error('Check the settlement date, direction and outstanding balance.');
-    const paid = balance > 0 ? input.friend : SELF;
-    const received = paid === SELF ? input.friend : SELF;
-    await insertShared(tx, owner, id, occurredAt, { kind: 'settlement', title: balance > 0 ? 'Settlement received' : 'Settlement paid',
-      amount: input.amount, paid: [{ person: paid, amount: input.amount }], shares: [{ person: received, amount: input.amount }],
-      account: input.account, event: input.event, category: null });
+    await insertShared(tx, owner, id, occurredAt, settlementEntry(await sharedActivity(tx, owner), input));
   });
+}
+
+export function settlementEntry(activity: Awaited<ReturnType<typeof sharedActivity>>,
+  input: { friend: string; amount: number; account: string; day: string; event: string | null; direction: number }): SharedEntry {
+  const scoped = activity.filter(row => !input.event || row.entry.event === input.event);
+  const balance = (rows: typeof activity) => rows.reduce((sum, row) => sum + memberAmount(ownerNet(row.entry), input.friend), 0);
+  const totals = [balance(scoped), balance(scoped.filter(row => localDate(new Date(row.occurred_at)) <= input.day)), balance(activity)];
+  if (totals.some(total => Math.sign(total) !== input.direction || input.amount > Math.abs(total))) {
+    throw new Error('Check the settlement date, direction and outstanding balance.');
+  }
+  const paid = input.direction > 0 ? input.friend : SELF;
+  const received = paid === SELF ? input.friend : SELF;
+  return { kind: 'settlement', title: paid === SELF ? 'Settlement paid' : 'Settlement received',
+    amount: input.amount, paid: [{ person: paid, amount: input.amount }], shares: [{ person: received, amount: input.amount }],
+    account: input.account, event: input.event, category: null };
 }
 
 export async function reverseSettlement(owner: string, source: string) {
