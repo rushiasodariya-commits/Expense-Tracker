@@ -11,6 +11,7 @@ export type StatementDraft = {
   row: StatementRow;
   classification: StatementClassification;
   categoryId?: string | null;
+  displayName?: string;
   link?: { id: string } | { sourceRow: number };
   allowPossibleDuplicate?: boolean;
   skip?: boolean;
@@ -65,7 +66,7 @@ export function summarizeStatementCash(rows: { row: CashRow; classification: Sta
   return total;
 }
 
-export function privateStatementText(value?: string | null) {
+export function sanitizeStatementName(value?: string | null) {
   return (value ?? '').normalize('NFKC')
     .replace(/[\p{Cc}\p{Cf}[\]<>]/gu, ' ')
     .replace(/\b[\w.+-]+@[\w.-]+\b/gu, ' ')
@@ -73,7 +74,11 @@ export function privateStatementText(value?: string | null) {
     .replace(/\b[A-Z]{4}0[A-Z0-9]{6}\b/giu, ' ')
     .replace(/\b(?:\d[ -]?){6,}\b/gu, ' ')
     .replace(/\b(?:[A-Z]*\d[A-Z0-9]*){10,}\b/giu, ' ')
-    .replace(/\s+/gu, ' ').trim().slice(0, 160);
+    .replace(/\s+/gu, ' ').trim();
+}
+
+export function privateStatementText(value?: string | null) {
+  return sanitizeStatementName(value).slice(0, 160);
 }
 
 export function readStatementPosting(row: Pick<Posting, 'note'>) {
@@ -81,7 +86,8 @@ export function readStatementPosting(row: Pick<Posting, 'note'>) {
   const batchId = fields['stmt-batch']?.[0];
   const classification = fields['stmt-kind']?.[0] as StatementClassification;
   if (!batchId || !statementClassifications.includes(classification)) return null;
-  return { batchId, classification, link: fields.refund?.[0], edited: fields['stmt-edited']?.[0] === 'true' };
+  return { batchId, classification, link: fields.refund?.[0], edited: fields['stmt-edited']?.[0] === 'true',
+    displayName: fields['stmt-name']?.[0], partyKey: fields['stmt-party']?.[0] };
 }
 
 export function statementDirection(type: string) {

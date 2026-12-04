@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Coffee, CarFront, Ellipsis, Gamepad2, GraduationCap, ShoppingBag, ShoppingCart, Tag, Users, Utensils } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeftRight, CircleHelp, Coffee, CarFront, Ellipsis, Gamepad2, GraduationCap, RotateCcw, ShoppingBag, ShoppingCart, Tag, Users, Utensils } from 'lucide-react';
 import { createElement } from 'react';
 import { getCategoryIcon } from '../lib/constants';
 import { formatCurrency } from '../lib/utils';
@@ -25,16 +25,22 @@ export function PostingRow({ group, currency, onOpen }: { group: LogicalPosting;
   const friend = ['Settlement', 'Loan', 'Shared expense', 'Write-off'].includes(group.type);
   const incoming = row.type === 'income' || row.type === 'transfer_in';
   const description = [...new Set(group.legs.map(leg => leg.account_name).filter(Boolean))].join(transfer ? ' → ' : ' + ');
-  const method = readNote(row.note).fields.method?.[0];
+  const { fields } = readNote(row.note);
+  const method = fields.method?.[0];
+  const creditAgainstExpense = ['Refund', 'Reimbursement', 'Reversal'].includes(group.type);
+  const unresolved = group.type === 'Unresolved';
+  const movement = row.type === 'transfer_out' || row.type === 'transfer_in';
+  const icon = creditAgainstExpense ? RotateCcw : unresolved ? CircleHelp : movement ? ArrowLeftRight : friend ? Users : incoming ? ArrowDownLeft : null;
+  const accent = unresolved ? 'deferred' : movement ? 'movement' : incoming ? 'credit' : undefined;
   const tone = friend ? 'friend' : /food|snack/i.test(row.category_name ?? '') ? 'food' : /travel/i.test(row.category_name ?? '') ? 'travel' : '';
   return (
     <button type="button" className="phase-tx" onClick={onOpen}>
-      <span className={`phase-tx-icon ${tone}`}>
-        {transfer ? <ArrowLeftRight size={19} aria-hidden="true" /> : friend ? <Users size={19} aria-hidden="true" /> : <CategoryIcon name={row.category_name} icon={row.category_icon} id={row.category_id} />}
+      <span className={`phase-tx-icon ${tone}`} data-tone={accent}>
+        {icon ? createElement(icon, { size: 19, 'aria-hidden': true }) : <CategoryIcon name={row.category_name} icon={row.category_icon} id={row.category_id} />}
       </span>
       <span className="phase-grow">
         <span className="phase-tx-name">{group.title}</span>
-        <span className="phase-muted phase-tx-description">{[transfer || friend || group.type === 'Refund' ? group.type : row.category_name ?? group.type, method || description].filter(Boolean).join(' · ')}</span>
+        <span className="phase-muted phase-tx-description">{[movement || friend || creditAgainstExpense ? group.type : row.category_name ?? group.type, method || description].filter(Boolean).join(' · ')}</span>
       </span>
       <span className={`phase-money ${incoming ? 'phase-positive' : ''}`}>
         {masked ? '••••' : `${transfer && group.legs.length === 2 ? '⇄ ' : incoming ? '+' : '−'}${formatCurrency(group.amount, currency, true)}`}

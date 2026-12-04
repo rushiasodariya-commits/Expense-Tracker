@@ -103,7 +103,7 @@ export default function BarGroupChart({ data, keys }: { data: any[]; keys: strin
                     stroke="transparent"
                     tickStroke="transparent"
                     tickLabelProps={() => ({
-                      fill: '#9CA3AF',
+                      fill: 'var(--color-p-text-sub)',
                       fontSize: 10,
                       textAnchor: 'end',
                       dy: '0.33em',
@@ -180,7 +180,7 @@ export default function BarGroupChart({ data, keys }: { data: any[]; keys: strin
                                       height={pillH}
                                       rx={6}
                                       ry={6}
-                                      fill="rgba(15,15,25,0.88)"
+                                      fill="var(--color-p-surface)"
                                       stroke={bar.color}
                                       strokeWidth={1}
                                     />
@@ -189,7 +189,7 @@ export default function BarGroupChart({ data, keys }: { data: any[]; keys: strin
                                       y={pillCenterY}
                                       textAnchor="middle"
                                       dominantBaseline="middle"
-                                      fill="#f0eeff"
+                                      fill="var(--color-p-text)"
                                       fontSize={10}
                                       fontWeight="700"
                                     >
@@ -221,7 +221,7 @@ export default function BarGroupChart({ data, keys }: { data: any[]; keys: strin
                       return String(val);
                     }}
                     tickLabelProps={() => ({
-                      fill: '#9CA3AF',
+                      fill: 'var(--color-p-text-sub)',
                       fontSize: 10,
                       textAnchor: 'middle',
                       dy: '0.5em',

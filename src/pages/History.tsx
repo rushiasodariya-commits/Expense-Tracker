@@ -55,7 +55,8 @@ function matches(group: LogicalPosting, filters: Filters) {
   if (filters.group && kind !== filters.group) return false;
   return group.legs.some(row => {
     const { text, fields } = readNote(row.note);
-    return compareText(text, filters.note) || compareText(fields.merchant?.join(' '), filters.note);
+    return compareText(text, filters.note) || compareText(fields.merchant?.join(' '), filters.note) ||
+      compareText(fields['stmt-name']?.[0], filters.note);
   })
     && group.legs.some(row => !filters.account || row.account_id === filters.account)
     && group.legs.some(row => !filters.category || row.category_id === filters.category)
@@ -150,18 +151,18 @@ export default function History() {
   }
 
   return <div className="phase-page phase-history">
-    <header className="phase-between"><h1>History</h1><div className="phase-actions">
+    <header className="phase-header history-header"><h1>History</h1><div className="phase-actions">
       {statementImportEnabled && <Link className="phase-chip" to="/statements?view=inbox">Import inbox</Link>}
       <Link className="phase-chip" to="/calendar">Calendar</Link><button className="phase-chip" onClick={() => setShowTrash(!showTrash)}>{showTrash ? 'Transactions' : 'Trash'}</button>
     </div></header>
     {day && <p className="phase-muted">Showing transactions for {day}</p>}
     {showTrash ? <TrashPanel /> : <>
-      <div className="phase-card">
-        <div className="phase-form-grid">
-          {input('note', 'Search notes or merchants')}
+      <div className="phase-card history-toolbar">
+        <div className="phase-form-grid history-search-grid">
+          {input('note', 'Search notes or merchants', 'search')}
           {select('sort', 'Sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ...(!masked ? [['largest', 'Largest'], ['smallest', 'Smallest']] as Array<[string, string]> : [])])}
         </div>
-        <details className="mt-3">
+        <details className="history-filter-details">
           <summary className="phase-link">Transaction filters</summary>
           <div className="phase-form-grid">
             {!masked && <>{input('min', 'Minimum amount')}{input('max', 'Maximum amount')}</>}
@@ -174,7 +175,7 @@ export default function History() {
             {input('friend', 'Friend')}{input('tag', 'Tag')}{input('method', 'Payment method')}
           </div>
         </details>
-        <div className="phase-actions">
+        <div className="phase-actions" aria-label="Transaction actions">
           <button className="phase-chip" onClick={() => update(noFilters)}>Clear filters</button>
           <button className="phase-chip" aria-pressed={selectionMode} onClick={() => { setSelectionMode(!selectionMode); setSelected([]); setAction(null); }}>Select transactions</button>
           {!!selected.length && <><button className="phase-chip" onClick={() => setAction('edit')}>Change category or tag</button>
@@ -196,11 +197,14 @@ export default function History() {
       </div>}
       {history.isPending ? <p className="phase-section" role="status">Loading History…</p> : history.isError
         ? <p className="phase-section" role="alert">Could not load History. <button className="phase-link" onClick={() => void history.refetch()}>Retry</button></p>
-        : !sorted.length ? <p className="phase-section phase-muted">No matching transactions.</p> : null}
+        : !sorted.length ? <div className="phase-section workspace-empty"><h2>No matching transactions.</h2>
+          {Object.keys(filters).some(key => filters[key as keyof Filters] !== noFilters[key as keyof Filters]) &&
+            <button type="button" className="phase-link" onClick={() => update(noFilters)}>Reset search and filters</button>}
+        </div> : null}
       {[...visibleDays].map(([day, groups]) => {
         const subtotal = dayTotals(totals.get(day) ?? []);
-        return <section className="phase-card" key={day || 'amount'}>
-          {!!day && <div className="phase-between"><h2>{new Date(day + 'T12:00:00').toLocaleDateString('en-GB', { dateStyle: 'medium' })}</h2>
+        return <section className="phase-card history-day" key={day || 'amount'}>
+          {!!day && <div className="phase-between history-day-header"><h2>{new Date(day + 'T12:00:00').toLocaleDateString('en-GB', { dateStyle: 'medium' })}</h2>
             {!masked && <span className="phase-muted">{formatCurrency(subtotal.income, currency, true)} in · {formatCurrency(subtotal.expense, currency, true)} spent</span>}</div>}
           {groups.map(group => <div className="flex items-center gap-2" key={group.id}>
             {selectionMode && <label className="phase-icon-button"><input type="checkbox" disabled={!group.editable} checked={selected.includes(group.id)}

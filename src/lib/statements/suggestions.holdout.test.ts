@@ -75,5 +75,5 @@ it('scores independently labeled synthetic rows after statement normalization', 
       if (result.flowHint !== flow) stats.flowErrors.push(description);
     }
   }
-  expect(stats).toEqual({ expectedCategories: 20, suggestions: 16, correct: 16, wrong: [], unresolved: 18, checkedFlows: 14, flowErrors: [] });
+  expect(stats).toEqual({ expectedCategories: 20, suggestions: 17, correct: 17, wrong: [], unresolved: 17, checkedFlows: 14, flowErrors: [] });
 });

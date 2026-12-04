@@ -16,7 +16,7 @@ import { insertReceipt, localReceipt, receiptsFor, removeReceipt } from './plann
 import { calendarMonth, dailyLedgerTotals } from './planning/calendar';
 import { categoryChanges, monthEstimate, readReport, recurringSummary, reportCsv, reportPeriods } from './reporting';
 import { authorizeWorkspaceIn, workspaceAccessMode } from './powersync/workspaceAccess';
-import { commitStatementBatch, inspectStatementDuplicates, loadStatementLedger, readStatementPosting, undoStatementBatch,
+import { commitStatementBatch, inspectStatementDuplicates, loadStatementLedger, readStatementPosting, renameStatementPosting, undoStatementBatch,
   updateStatementPosting, type StatementDraft } from './statements/ledger';
 
 const mock = vi.hoisted(() => ({ db: {} }));
@@ -75,6 +75,29 @@ describe('Statement import and accounting', () => {
     classification,
   });
   const commit = (drafts: StatementDraft[], accountId = 'a') => commitStatementBatch({ ownerId: owner, accountId, drafts });
+
+  it('renames an imported expense without changing its exact duplicate or linked credit', async () => {
+    const name = 'Sample Theatre ' + 'Full Merchant Name '.repeat(15).trim();
+    const expense = draft(101, 24_000, 'expense', { displayMerchant: name, merchantId: 'synthetic-theatre@okaxis' });
+    const credit = draft(102, 12_000, 'reimbursement', { direction: 'credit' });
+    credit.link = { sourceRow: 101 };
+    await commit([expense, credit]);
+    const records = await loadStatementLedger(owner);
+    const original = records.find(row => row.type === 'expense')!;
+    const linked = records.find(row => row.type === 'income')!;
+    const metadata = readStatementPosting(original);
+    expect(metadata).toMatchObject({ displayName: name, partyKey: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(original.note).not.toContain('synthetic-theatre@okaxis');
+
+    await renameStatementPosting(owner, original.id, 'Edited ' + name + ' [refund:injection]');
+    const updated = (await loadStatementLedger(owner)).find(row => row.id === original.id)!;
+    expect(readStatementPosting(updated)).toMatchObject({ ...metadata, displayName: 'Edited ' + name + ' refund:injection' });
+    expect({ ...updated, note: original.note }).toEqual(original);
+    expect(readNote(updated.note).fields.refund).toBeUndefined();
+    expect(readStatementPosting(linked)?.link).toBe(updated.id);
+    expect(await commit([expense, credit])).toMatchObject({ imported: 0, skipped: 2 });
+    await expect(renameStatementPosting('different-owner', original.id, name)).rejects.toThrow(/verified ledger/);
+  });
 
   it('preserves a cross-month reimbursement, cash flows and same-day identical genuine payments', async () => {
     const source = draft(1, 145470, 'shared-expense', { reference: 'RRN000000013', description: 'Tickets 9812345678 [refund:forged] theatre@bank' });

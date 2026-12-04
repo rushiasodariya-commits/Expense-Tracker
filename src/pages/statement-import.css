@@ -1,10 +1,12 @@
 .statement-page { max-width: 860px; width: 100%; }
 .statement-page > header { margin-bottom: 12px; }
-.statement-page > header > div { min-width: 0; }
-.statement-page > header p { margin-top: 4px; }
-.statement-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--color-p-outline); }
-.statement-tabs button { padding: 0 10px; min-height: 44px; border-bottom: 2px solid transparent; }
-.statement-tabs button[aria-current="page"] { color: var(--color-p-primary); border-bottom-color: currentColor; font-weight: 650; }
+.statement-page .statement-back-link { flex: none; }
+.statement-tabs { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; padding: 3px; background: var(--color-p-surface); border: 1px solid var(--color-p-outline); border-radius: 12px; }
+.statement-tabs button { padding: 5px 7px; min-height: 44px; border: 1px solid transparent; border-radius: 8px; color: var(--color-p-text-sub); }
+.statement-tabs button[aria-current="page"] { color: var(--color-p-primary); background: var(--color-p-surface-high); border-color: var(--color-p-outline); font-weight: 650; }
+.statement-tabs button:disabled { opacity: .65; }
+.statement-upload, .statement-accounting { background: var(--color-p-surface); }
+.statement-accounting .statement-metrics { padding-top: 4px; border-top: 1px solid var(--color-p-outline); }
 .statement-page label { display: block; }
 .statement-page .phase-field { margin-top: 5px; min-width: 0; }
 .statement-page input[type="checkbox"] { accent-color: var(--color-p-primary); flex: none; width: 17px; height: 17px; }
@@ -19,10 +21,21 @@
 .statement-attention { padding: 10px 12px; border-inline-start: 3px solid var(--color-p-primary); background: var(--color-p-surface-high); border-radius: 8px; margin-top: 10px; }
 .statement-review { display: grid; gap: 10px; }
 .statement-list { display: grid; gap: 8px; }
-.statement-row { padding: 10px 12px; border: 1px solid var(--color-p-outline); border-radius: 14px; min-width: 0; }
+.statement-row { padding: 6px 10px; border: 1px solid var(--color-p-outline); border-radius: 12px; min-width: 0; }
+.statement-inline-suggestion { font-size: .77rem; color: var(--color-p-primary); }
+.statement-review-overview { padding: 4px 0 10px; border-bottom: 1px solid var(--color-p-outline); }
+.statement-review-overview p { margin-top: 8px; }
+.statement-merchant-groups > summary { min-height: 44px; align-content: center; cursor: pointer; color: var(--color-p-primary); }
+.statement-group-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.statement-merchant-group { padding: 10px; border: 1px solid var(--color-p-outline); border-radius: 10px; min-width: 0; }
+.statement-learning { margin-top: 10px; }
+.statement-row-body > .statement-link-option { display: block; margin-top: 6px; width: 100%; }
+.statement-link-option:disabled { color: var(--color-p-text-sub); }
 .statement-row-head { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
 .statement-row-title { flex: 1; min-width: 0; text-align: left; display: grid; min-height: 44px; align-content: center; }
-.statement-row-title strong { font-weight: 650; }
+.statement-row-title strong { font-weight: 650; white-space: normal; overflow-wrap: anywhere; }
+.statement-merchant-group strong, .statement-link-option { overflow-wrap: anywhere; }
+.statement-name-input { resize: vertical; }
 .statement-amount { display: grid; justify-items: end; align-content: center; min-height: 44px; max-width: 46%; }
 .statement-row-body { margin-top: 8px; }
 .statement-row-body .phase-form-grid { margin-top: 8px; }
@@ -48,7 +61,14 @@
   .statement-page .phase-form-grid { gap: 12px; }
   .statement-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+@media (min-width: 1024px) {
+  .statement-page:has(.statement-accounting) { display: grid; grid-template-columns: minmax(0,1.65fr) minmax(0,1fr); gap: 12px; max-width: 1060px; align-items: start; }
+  .statement-page:has(.statement-accounting) > :not(.statement-review, .statement-accounting) { grid-column: 1/-1; margin-block: 0; }
+  .statement-page:has(.statement-accounting) > .phase-card { margin-block: 0; }
+  .statement-accounting { position: sticky; top: 16px; }
+  .statement-accounting .statement-metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
 @media (max-width: 380px) {
-  .statement-tabs button { padding-inline: 8px; }
+  .statement-tabs button { padding-inline: 4px; font-size: 12px; }
   .statement-page .phase-form-grid { grid-template-columns: minmax(0, 1fr); }
 }

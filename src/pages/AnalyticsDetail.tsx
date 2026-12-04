@@ -23,17 +23,13 @@ const RANGES: { label: string; value: DateRange }[] = [
 
 function RangePicker({ value, onChange }: { value: DateRange; onChange: (r: DateRange) => void }) {
   return (
-    <div className="flex flex-wrap gap-1 bg-p-surface rounded-2xl p-1 border border-p-outline" role="group" aria-label="Date range">
+    <div className="ledger-view-switch" role="group" aria-label="Date range">
       {RANGES.map(r => (
         <button
           key={r.value}
           aria-pressed={value === r.value}
           onClick={() => onChange(r.value)}
-          className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition-all ${
-            value === r.value
-              ? 'bg-p-primary text-[#1e1040] shadow-sm'
-              : 'text-p-text-sub hover:text-p-text'
-          }`}
+          className="phase-chip"
         >
           {r.label}
         </button>
@@ -122,23 +118,16 @@ export default function AnalyticsDetail() {
 
   return (
     <div className="app-page analytics pt-safe">
-      {/* Header */}
-
-      {/* Tab switcher */}
-      <div className="chart-tabs flex gap-1 bg-p-surface rounded-2xl p-1 border border-p-outline mb-4">
+      <div className="ledger-view-switch mb-4" role="group" aria-label="Detailed insights views">
         <button
           onClick={() => setTab('charts')}
-          className={`flex-1 py-2 rounded-xl text-sm font-semibold transition-all ${
-            tab === 'charts' ? 'bg-p-primary text-[#1e1040]' : 'text-p-text-sub hover:text-p-text'
-          }`}
+          className="phase-chip" aria-pressed={tab === 'charts'}
         >
           Charts
         </button>
         <button
           onClick={() => setTab('transactions')}
-          className={`flex-1 py-2 rounded-xl text-sm font-semibold transition-all ${
-            tab === 'transactions' ? 'bg-p-primary text-[#1e1040]' : 'text-p-text-sub hover:text-p-text'
-          }`}
+          className="phase-chip" aria-pressed={tab === 'transactions'}
         >
           All Transactions {allTxs ? `(${visibleTxs.length})` : ''}
         </button>
@@ -173,47 +162,44 @@ export default function AnalyticsDetail() {
       {tab === 'charts' ? (
         <div className="chart-grid">
           {/* Annotated Donut */}
-          <div className="p-card p-6 border border-p-outline">
-            <p className="chart-title">By Category</p>
+          <section className="p-card chart-card">
+            <h2 className="chart-title">By Category</h2>
             {catLoading ? <div className="h-80 animate-pulse bg-p-surface-high rounded-2xl" /> : <AnnotatedDonutChart data={positiveCategories} />}
             {refundsExceedingSpending.map(category => <p className="phase-muted" key={category.category}>
               {category.category} · Net refund {formatCurrency(-category.total, currency)}</p>)}
-          </div>
+          </section>
 
           {/* Detailed Area Chart */}
-          <div className="p-card p-6 border border-p-outline">
-            <p className="chart-title">Daily Trend</p>
+          <section className="p-card chart-card">
+            <h2 className="chart-title">Daily Trend</h2>
             {trendsLoading
               ? <div className="h-72 animate-pulse bg-p-surface-high rounded-2xl mt-2" />
               : <DetailedAreaChart data={trends?.daily ?? []} keys={trends?.categories ?? []} />}
-          </div>
+          </section>
 
           {/* Grouped Bar Chart */}
-          <div className="p-card p-6 border border-p-outline">
-            <p className="chart-title">Weekly Breakdown</p>
+          <section className="p-card chart-card">
+            <h2 className="chart-title">Weekly Breakdown</h2>
             {trendsLoading
               ? <div className="h-64 animate-pulse bg-p-surface-high rounded-2xl mt-2" />
               : <BarGroupChart data={trends?.weekly ?? []} keys={trends?.categories ?? []} />}
-          </div>
+          </section>
 
           {/* Treemap Breakdown */}
-          <div className="p-card p-6 border border-p-outline">
-            <p className="chart-title">Spend Map</p>
+          <section className="p-card chart-card">
+            <h2 className="chart-title">Spend Map</h2>
             {catLoading ? <div className="h-64 animate-pulse bg-p-surface-high rounded-2xl" /> : <TreemapChart data={positiveCategories} />}
-          </div>
+          </section>
         </div>
       ) : (
         <div className="flex flex-col gap-3">
           {/* Type filter */}
-          <div className="flex gap-1 bg-p-surface rounded-2xl p-1 border border-p-outline" role="group" aria-label="Transaction type">
+          <div className="ledger-view-switch" role="group" aria-label="Transaction type">
             {(['all', 'expense', 'income'] as const).map(f => (
               <button
                 key={f}
-                aria-pressed={txFilter === f}
                 onClick={() => setTxFilter(f)}
-                className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition-all capitalize ${
-                  txFilter === f ? 'bg-p-primary text-[#1e1040]' : 'text-p-text-sub hover:text-p-text'
-                }`}
+                className="phase-chip" aria-pressed={txFilter === f}
               >
                 {f === 'all' ? 'All' : f === 'expense' ? 'Expenses' : 'Income'}
               </button>

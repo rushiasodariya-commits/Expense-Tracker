@@ -8,12 +8,14 @@ import type { StatementRow } from '../lib/statements/parser';
 import { allowedClassifications, classificationLabels, isCategoryClassification, isLinkedClassification, relationshipKey, statementAmount } from '../lib/statements/review';
 
 export type StatementCategory = { id: string; name: string };
-export type ReviewDecision = Omit<StatementDraft, 'row'> & { included?: boolean; learn?: boolean };
+export type ReviewDecision = Omit<StatementDraft, 'row'> & { included?: boolean; learn?: boolean | 'merchant' };
 export type ReviewItem = {
   id: string;
   row: StatementRow;
   suggestion: StatementCategorySuggestion;
   decision: ReviewDecision;
+  displayName?: string;
+  partyKey?: string;
   duplicate?: DuplicateMatch;
   originalClassification?: StatementClassification;
 };
@@ -27,8 +29,10 @@ export type LinkTarget = {
   accountId: string | null;
   description: string;
   merchant?: string;
+  displayName?: string;
   categoryId?: string | null;
-  kind: 'expense' | 'shared-expense';
+  kind: 'expense' | 'shared-expense' | 'provisional';
+  reference?: string;
   direction: 'debit';
   link: NonNullable<StatementDraft['link']>;
 };
@@ -57,18 +61,18 @@ function RelationshipEditor({ item, owner, targets, relationships, currency, onC
     target.date <= item.row.date && target.amountMinor - target.linkedMinor >= item.row.amountCents),
   [targets, item.id, item.row.date, item.row.amountCents]);
   const suggestions = useMemo(() => suggestReimbursements([{
-    id: item.id, ownerId: owner, ...item.row, amountMinor: item.row.amountCents,
-  }], candidates, { ownerId: owner, relationships }), [candidates, item.id, item.row, owner, relationships]);
+    id: item.id, ownerId: owner, ...item.row, amountMinor: item.row.amountCents, kind: item.decision.classification,
+  }], candidates, { ownerId: owner, relationships }), [candidates, item.id, item.row, item.decision.classification, owner, relationships]);
   const candidateById = useMemo(() => new Map(candidates.map(target => [target.id, target])), [candidates]);
   const normalized = search.trim().toLocaleLowerCase();
   const matched = (normalized ? candidates.filter(target =>
-    `${target.date} ${target.merchant ?? ''} ${target.description}`.toLocaleLowerCase().includes(normalized)) : candidates).slice(0, 30);
+    `${target.date} ${target.displayName ?? ''} ${target.merchant ?? ''} ${target.description}`.toLocaleLowerCase().includes(normalized)) : candidates).slice(0, 30);
   const selection = relationshipKey(item.decision.link);
   const selected = candidates.find(target => relationshipKey(target.link) === selection);
-  const targetLabel = (target: LinkTarget) => `${target.date} · ${target.merchant || target.description || 'Expense'} · ${statementAmount(target.amountMinor, currency)}`;
+  const targetLabel = (target: LinkTarget) => `${target.date} · ${target.displayName || target.merchant || target.description || 'Expense'} · ${statementAmount(target.amountMinor, currency)}`;
   return <div className="statement-links">
     <p className="phase-muted">Link to an earlier expense. Confirm the relationship before applying the credit.</p>
-    {item.decision.classification === 'reimbursement' && suggestions.filter(suggestion => suggestion.amountMinor === item.row.amountCents).slice(0, 4).map(suggestion => {
+    {suggestions.filter(suggestion => suggestion.amountMinor === item.row.amountCents).map(suggestion => {
       const target = candidateById.get(suggestion.expenseId);
       return target && <button className="statement-link-option" key={target.id} type="button"
         aria-pressed={relationshipKey(target.link) === selection} onClick={() => onChange(target.link)}>
@@ -120,7 +124,25 @@ function RowCorrections({ row, allowDetails, onCorrect }: {
   </details>;
 }
 
-export function StatementReviewCard({ item, owner, categories, currency, busy, inbox, getTargets, relationships, onDecision, onCorrect, onSave, onRule }: {
+function DisplayNameEditor({ name, canRemember, busy, onRename }: {
+  name: string; canRemember: boolean; busy: boolean; onRename: (name: string, forFuture: boolean) => void;
+}) {
+  const [value, setValue] = useState(name);
+  const [remember, setRemember] = useState(false);
+  return <details className="statement-disclosure">
+    <summary>Edit display name</summary>
+    <label>Display name<textarea rows={2} className="phase-field statement-name-input" disabled={busy}
+      value={value} onChange={event => setValue(event.target.value)} /></label>
+    {canRemember ? <label className="statement-check">
+      <input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} />
+      Remember for this payment address on this device
+    </label> : <p className="phase-muted">This row has no verified payment address to match future names.</p>}
+    <button className="phase-chip mt-2" type="button" disabled={busy || !value.trim() || (value.trim() === name && !remember)}
+      onClick={() => onRename(value, remember)}>Save display name</button>
+  </details>;
+}
+
+export function StatementReviewCard({ item, owner, categories, currency, busy, inbox, getTargets, relationships, proposals, onDecision, onCorrect, onSave, onRule, onRename }: {
   item: ReviewItem;
   owner: string;
   categories: StatementCategory[];
@@ -129,10 +151,12 @@ export function StatementReviewCard({ item, owner, categories, currency, busy, i
   inbox: boolean;
   getTargets: (item: ReviewItem) => LinkTarget[];
   relationships: StatementRelationshipEvidence[];
+  proposals?: { target: LinkTarget; evidence: string }[];
   onDecision: (value: ReviewDecision) => void;
   onCorrect: (row: StatementRow) => void;
   onSave: () => void;
   onRule: (blocked: boolean, conditional: boolean) => void;
+  onRename: (name: string, forFuture: boolean) => void;
 }) {
   const panelId = useId();
   const [expanded, setExpanded] = useState(false);
@@ -143,7 +167,11 @@ export function StatementReviewCard({ item, owner, categories, currency, busy, i
   const categoryName = categories.find(category => category.id === decision.categoryId)?.name;
   const suggestedCategory = categories.find(category => category.id === suggestion.categoryId)?.name;
   const suggestionApplies = row.direction === 'debit' && suggestion.flowHint === 'expense' && !!suggestedCategory;
-  const title = suggestion.merchantName || row.merchant || row.description || `Statement row ${row.sourceRow}`;
+  const suggestedTreatment = suggestion.flowHint !== 'expense' && suggestion.flowHint !== 'unresolved' &&
+    allowedClassifications(row.direction).includes(suggestion.flowHint) ? suggestion.flowHint : null;
+  const suggestionLabel = suggestedCategory || (suggestedTreatment ? classificationLabels[suggestedTreatment] : suggestion.categoryLabel);
+  const name = item.displayName || suggestion.merchantName || row.merchant;
+  const title = name || row.description || `Statement row ${row.sourceRow}`;
   const stateLabel = duplicate?.status === 'exact' ? 'Already in ledger or Trash' : duplicate?.status === 'possible' && !decision.allowPossibleDuplicate ? 'Possible duplicate' : classificationLabels[classification];
   const changeClass = (kind: StatementClassification) => onDecision({
     ...decision, classification: kind, link: undefined, categoryId: isCategoryClassification(kind) ? decision.categoryId : undefined,
@@ -153,6 +181,8 @@ export function StatementReviewCard({ item, owner, categories, currency, busy, i
     <div className="statement-row-head">
       <button type="button" className="statement-row-title" aria-expanded={expanded} aria-controls={panelId} onClick={() => setExpanded(!expanded)}>
         <strong>{title}</strong><span className="phase-muted">{row.date} · {stateLabel}{categoryName ? ` · ${categoryName}` : ''}</span>
+        {classification === 'unresolved' && duplicate?.status !== 'exact' && (suggestionLabel || proposals?.length) ?
+          <span className="statement-inline-suggestion">{suggestionLabel ? 'Suggested: ' + suggestionLabel : 'Possible reimbursement'}</span> : null}
       </button>
       <div className="statement-amount">
         <span className={`phase-money ${row.direction === 'credit' ? 'phase-positive' : ''}`}>{row.direction === 'credit' ? '+' : '−'}{statementAmount(row.amountCents, currency)}</span>
@@ -161,7 +191,6 @@ export function StatementReviewCard({ item, owner, categories, currency, busy, i
     </div>
     <div id={panelId} hidden={!expanded}>
       {expanded && <div className="statement-row-body">
-        {!!row.description && row.description !== title && <p className="phase-muted">{row.description}</p>}
         {duplicate?.status === 'exact' ? <p className="phase-muted">This row is excluded from the import. Correct its details only if the statement was mapped incorrectly.</p> : <>
           {!inbox && <label className="statement-check">
             <input type="checkbox" disabled={busy} checked={duplicate?.status === 'possible' ? !!decision.allowPossibleDuplicate : decision.included !== false}
@@ -179,14 +208,31 @@ export function StatementReviewCard({ item, owner, categories, currency, busy, i
           <p className="phase-muted statement-subtext">{suggestedCategory ? `${suggestion.confidence === 'high' ? 'High-confidence suggestion' : 'Suggested category'} · ${suggestedCategory}. ` : ''}{suggestion.reason}</p>
           {suggestionApplies && (classification !== 'expense' || decision.categoryId !== suggestion.categoryId) && <button type="button" className="phase-chip mt-2" disabled={busy}
             onClick={() => onDecision({ ...decision, classification: 'expense', categoryId: suggestion.categoryId, link: undefined })}>Use {suggestedCategory} as personal expense</button>}
+          {suggestedTreatment && classification === 'unresolved' && <button type="button" className="phase-chip mt-2" disabled={busy}
+            onClick={() => changeClass(suggestedTreatment)}>Use {classificationLabels[suggestedTreatment]}</button>}
           {row.direction === 'credit' && classification === 'unresolved' && <button type="button" className="phase-chip mt-2" disabled={busy}
             onClick={() => changeClass('reimbursement')}>Look for an expense reimbursement</button>}
+          {row.direction === 'credit' && classification === 'unresolved' && duplicate?.status !== 'possible' && proposals?.map(({ target, evidence }) => {
+            const kind = suggestedTreatment === 'refund' || suggestedTreatment === 'reversal' ? suggestedTreatment : 'reimbursement';
+            return <button type="button" className="statement-link-option" disabled={busy || target.kind === 'provisional'} key={target.id}
+              onClick={() => onDecision({ ...decision, classification: kind, categoryId: undefined, link: target.link })}>
+              {target.kind === 'provisional' ? 'Possible match · classify the original expense first' : 'Confirm link'} · {target.displayName || target.merchant || target.description} · {statementAmount(target.amountMinor, currency)}
+              <small className="phase-muted">{evidence}</small>
+            </button>;
+          })}
           {linked && <RelationshipEditor item={item} owner={owner} targets={getTargets(item)} relationships={relationships}
             currency={currency} onChange={link => onDecision({ ...decision, link })} />}
+          {suggestion.merchantKey && decision.categoryId && row.direction === 'debit' && <label className="statement-learning">
+            Use this category
+            <select className="phase-field" disabled={busy} value={decision.learn === 'merchant' ? 'merchant' : decision.learn ? 'similar' : 'once'}
+              onChange={event => onDecision({ ...decision, learn: event.target.value === 'merchant' ? 'merchant' : event.target.value === 'similar' })}>
+              <option value="once">Only this transaction</option>
+              <option value="similar">Remember similar transactions</option>
+              <option value="merchant">Remember this merchant on this device</option>
+            </select>
+          </label>}
           {suggestion.merchantKey && <details className="statement-disclosure">
             <summary>Merchant learning options</summary>
-            <label className="statement-check"><input type="checkbox" checked={!!decision.learn} disabled={!decision.categoryId || busy}
-              onChange={event => onDecision({ ...decision, learn: event.target.checked })} /> Remember this classification as an example</label>
             <label className="statement-check"><input type="checkbox" checked={conditional} onChange={event => setConditional(event.target.checked)} /> Limit the rule to this description and direction</label>
             <div className="phase-actions">
               <button type="button" className="phase-chip" disabled={busy || !decision.categoryId || (conditional && !row.description.trim())} onClick={() => onRule(false, conditional)}>Save merchant rule</button>
@@ -194,6 +240,7 @@ export function StatementReviewCard({ item, owner, categories, currency, busy, i
             </div>
           </details>}
         </>}
+        {duplicate?.status !== 'exact' && <DisplayNameEditor key={name} name={name} canRemember={!!item.partyKey} busy={busy} onRename={onRename} />}
         <RowCorrections key={`${row.date}:${row.amountCents}:${row.direction}:${row.description}`} row={row} allowDetails={!inbox} onCorrect={onCorrect} />
         {inbox && <button type="button" className="phase-save" disabled={busy || (linked && !decision.link)} onClick={onSave}>Save transaction review</button>}
       </div>}

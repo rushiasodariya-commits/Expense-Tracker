@@ -1,0 +1,6 @@
+[build]
+  command = "git diff --quiet -- package.json package-lock.json && npm ci --include=dev && npm run release:preview"
+  publish = "netlify-publish"
+
+[context.production]
+  command = "git diff --quiet -- package.json package-lock.json && npm ci --include=dev && npm run verify && npm run release:production"

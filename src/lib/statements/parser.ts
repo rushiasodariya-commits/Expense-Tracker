@@ -23,6 +23,7 @@ export type StatementRow = {
   direction: 'debit' | 'credit';
   description: string;
   merchant: string;
+  displayMerchant?: string;
   method?: string;
   reference?: string;
   merchantId?: string;
@@ -159,9 +160,13 @@ function secureNarration(input: string) {
     .replace(/(?:^|[/|])\s*(?:[A-Z]{4}0[A-Z\d]{6}|[A-Z]{5}\d{4}[A-Z]|[A-Z]{2}\d{10,}|[\d*X• -]{3,})\s*(?=[/|]|$)/gi, ' ')
     .replace(/\b(?:motif|remarks?|memo|notes?|comment|message)\s*[:=].*$/i, ' ')
     .replace(/[<>]/g, ' ');
-  visible = clean(visible).replace(/(?:\s*[/|]+\s*){2,}/g, ' / ').replace(/(?:\s*[,;]\s*){2,}/g, ', ').replace(/^[\s/|;,.-]+|[\s/|;,.-]+$/g, '').slice(0, 180);
-  const merchant = visible.split(/\s*[/|;]\s*/).filter(part => /\p{L}/u.test(part) && !/^(?:UPI|IMPS|NEFT|RTGS|ACH|NACH|ECS|ATM|POS|DR|CR|DEBIT|CREDIT|TRANSFER|PAYMENT|REFUND)$/i.test(part))[0]?.slice(0, 65) ?? '';
-  return { method, merchantId, reference: reference?.toUpperCase(), description: visible, merchant };
+  visible = clean(visible).replace(/(?:\s*[/|]+\s*){2,}/g, ' / ').replace(/(?:\s*[,;]\s*){2,}/g, ', ');
+  // The earlier description and merchant fields are used for duplicate fingerprints and category rules.
+  const description = visible.replace(/^[\s/|;,.-]+|[\s/|;,.-]+$/g, '').slice(0, 180);
+  const merchant = description.split(/\s*[/|;]\s*/).find(part => /\p{L}/u.test(part) && !/^(?:UPI|IMPS|NEFT|RTGS|ACH|NACH|ECS|ATM|POS|DR|CR|DEBIT|CREDIT|TRANSFER|PAYMENT|REFUND)$/i.test(part))?.slice(0, 65) ?? '';
+  const displayMerchant = visible.split(/\s*[/|;]\s*|(?<=\b(?:UPI|POS|P2M|P2P|AUTOPAY))\s*-\s*|\s*-\s*(?=[*x•]{3,})/iu)
+    .find(part => /\p{L}/u.test(part) && !/^(?:(?:UPI|IMPS|NEFT|RTGS|ACH|NACH|ECS|ATM|POS|CARD|DR|CR|DEBIT|CREDIT|TRANSFER|PAYMENT|REFUND|AUTOPAY|P2P|P2M)\s*)+$/i.test(part))?.trim();
+  return { method, merchantId, reference: reference?.toUpperCase(), description, merchant, displayMerchant };
 }
 
 export function sanitizeStatementDescription(text: string) {
@@ -223,10 +228,15 @@ function readBalance(value: string) {
   return running.amount * (running.sign === -1 || running.direction === 'debit' ? -1 : 1);
 }
 
-export function parseStatement(sheet: StatementSheet, mapping: StatementMapping): { rows: StatementRow[]; issues: StatementIssue[] } {
+const metadataLabel = /^(?:(?:grand |statement |transaction )?totals?|(?:account|statement|balance|transaction) summary|(?:account|ledger|available|closing|opening|current) balance|(?:total )?(?:no of|number of|count of) (?:debits?|credits?|transactions)|(?:debit|credit|transaction) (?:count|total|transactions|entries)|total (?:debit|credit)(?: amount)?|(?:(?:statement|report) (?:generated|printed)(?: on| at| by)?|generated (?:on|at|by))|(?:bank|branch) (?:name|address|details|information)|ifsc(?: code)?|micr(?: code)?|end of (?:the )?(?:account )?(?:statement|report)|page \d+(?: of \d+)?)\s*$/i;
+const metadataValue = /^(?:account number|a c no|account holder|account summary|(?:account|ledger|available|closing|opening|current) balance|(?:debit|credit) (?:count|total|transactions|entries)|(?:statement|report) (?:generated|printed)|generated (?:on|at|by)|(?:bank|branch) (?:name|address|details|information)|ifsc|micr)\b/i;
+const separator = /^[\s*=_–—-]+$/u;
+
+export function parseStatement(sheet: StatementSheet, mapping: StatementMapping): { rows: StatementRow[]; issues: StatementIssue[]; ignored: number } {
   const rows: StatementRow[] = [];
   const issues: StatementIssue[] = [];
   const balances: BalancePoint[] = [];
+  let ignored = 0;
   let block = 0;
   let lastDataLine = -2;
   const header = sheet.rows[mapping.headerRow];
@@ -234,7 +244,7 @@ export function parseStatement(sheet: StatementSheet, mapping: StatementMapping)
   if (!Number.isInteger(mapping.headerRow) || mapping.headerRow < -1 || mapping.headerRow >= sheet.rows.length ||
     !Number.isInteger(mapping.date) || (mapping.amount === undefined && mapping.debit === undefined && mapping.credit === undefined) ||
     fieldsInUse.some(field => !Number.isInteger(field) || Number(field) < 0) || new Set(fieldsInUse).size !== fieldsInUse.length) {
-    return { rows, issues: [{ sourceRow: Math.max(1, mapping.headerRow + 1), severity: 'error', message: 'Map a valid date and amount column without using the same column twice.' }] };
+    return { rows, ignored, issues: [{ sourceRow: Math.max(1, mapping.headerRow + 1), severity: 'error', message: 'Map a valid date and amount column without using the same column twice.' }] };
   }
   for (let index = mapping.headerRow + 1; index < sheet.rows.length; index++) {
     const input = sheet.rows[index];
@@ -247,22 +257,29 @@ export function parseStatement(sheet: StatementSheet, mapping: StatementMapping)
     const balance = value(mapping.balance);
     if (input.every(cell => blank(clean(cell))) || (header && heading(dateValue) === heading(header[mapping.date] ?? '') && Boolean(dateValue) && input.every((cell, at) => heading(cell) === heading(header[at] ?? '')))) continue;
     const date = parseDate(dateValue, mapping.dateOrder);
-    const labels = [dateValue, description, ...input.slice(0, 3).map(clean)];
-    const boundary = !date && labels.map(cell => /^(opening|closing|brought forward|carried forward) balance(?:\b|$)/i.exec(cell)?.[1]?.toLowerCase()).find(Boolean);
+    const nonempty = input.map(clean).filter(Boolean);
+    const first = nonempty[0] ?? '';
+    const dateIsNarration = !dateValue || (dateValue === first && !/^\d/.test(dateValue));
+    const boundary = !date && dateIsNarration && /^(opening|closing|brought forward|carried forward) balance(?:\b|$)/i.exec(first)?.[1].toLowerCase();
     if (boundary) {
+      ignored++;
       const running = blank(balance) ? null : readBalance(balance);
       if (running === null) block++;
       else balances.push({ sourceRow, balance: running, block, boundary: boundary === 'opening' || boundary === 'brought forward' ? 'opening' : 'closing' });
       continue;
     }
-    if (!date && labels.some(cell => /^(?:total|grand total|statement summary)$/i.test(cell))) {
+    if (!date && (nonempty.every(cell => separator.test(cell)) || (dateIsNarration && !reference &&
+      (metadataLabel.test(heading(first)) || metadataValue.test(heading(first)) &&
+        [values.debit, values.credit, values.amount, values.direction].every(blank))))) {
+      ignored++;
       continue;
     }
     if (!date && !dateValue && description && [values.debit, values.credit, values.amount, values.direction, reference, balance].every(blank) &&
       input.every((cell, at) => at === mapping.description || blank(clean(cell))) && lastDataLine === index - 1) {
       const row = rows[rows.length - 1];
       const continuation = secureNarration(`${row.description} ${description}`);
-      Object.assign(row, continuation, { reference: row.reference ?? normalizeReference(continuation.reference ?? ''), merchantId: row.merchantId ?? continuation.merchantId, method: row.method ?? continuation.method });
+      Object.assign(row, continuation, { displayMerchant: row.displayMerchant && row.displayMerchant.length > row.description.length ?
+        row.displayMerchant : continuation.displayMerchant, reference: row.reference ?? normalizeReference(continuation.reference ?? ''), merchantId: row.merchantId ?? continuation.merchantId, method: row.method ?? continuation.method });
       lastDataLine = index;
       continue;
     }
@@ -294,7 +311,7 @@ export function parseStatement(sheet: StatementSheet, mapping: StatementMapping)
     balances.push({ row, balance: running, block, sourceRow });
   }
   issues.push(...reconcile(balances));
-  return { rows, issues: issues.sort((a, b) => a.sourceRow - b.sourceRow) };
+  return { rows, ignored, issues: issues.sort((a, b) => a.sourceRow - b.sourceRow) };
 }
 
 const maxBytes = 8 * 1024 * 1024;

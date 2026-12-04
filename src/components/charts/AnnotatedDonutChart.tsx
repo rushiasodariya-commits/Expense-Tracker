@@ -10,7 +10,9 @@ import { getCategoryIcon } from '../../lib/constants';
 
 export default function AnnotatedDonutChart({ data }: { data: any[] }) {
   const { currency } = useUIStore();
-  const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const hoveredCategory = hovered ?? selected;
   const total = useMemo(() => data.reduce((acc, curr) => acc + curr.total, 0), [data]);
 
   if (!data || data.length === 0) {
@@ -51,7 +53,7 @@ export default function AnnotatedDonutChart({ data }: { data: any[] }) {
             const innerRadius = Math.max(30, radius - donutThickness);
 
             return (
-              <svg width={width} height={height} className="overflow-visible">
+              <svg width={width} height={height} className="overflow-visible" aria-hidden="true">
                 <Group top={centerY} left={centerX}>
                   <Pie
                     data={data}
@@ -76,9 +78,9 @@ export default function AnnotatedDonutChart({ data }: { data: any[] }) {
                               transition: 'opacity 0.25s ease',
                               cursor: 'pointer',
                             }}
-                            onMouseEnter={() => setHoveredCategory(category)}
-                            onMouseLeave={() => setHoveredCategory(null)}
-                            onClick={() => setHoveredCategory(prev => prev === category ? null : category)}
+                            onMouseEnter={() => setHovered(category)}
+                            onMouseLeave={() => setHovered(null)}
+                            onClick={() => setSelected(prev => prev === category ? null : category)}
                           >
                             <path
                               d={pie.path(arc) || ''}
@@ -100,7 +102,7 @@ export default function AnnotatedDonutChart({ data }: { data: any[] }) {
                     textAnchor="middle"
                     dy="-0.6em"
                     fontSize={11}
-                    fill="#9CA3AF"
+                    fill="var(--color-p-text-sub)"
                     fontWeight="600"
                     letterSpacing={0.5}
                     className="uppercase select-none pointer-events-none"
@@ -112,7 +114,7 @@ export default function AnnotatedDonutChart({ data }: { data: any[] }) {
                     textAnchor="middle"
                     dy="0.8em"
                     fontSize={22}
-                    fill="#f0eeff"
+                    fill="var(--color-p-text)"
                     fontWeight="800"
                     className="mono-num select-none pointer-events-none tracking-tight"
                   >
@@ -126,7 +128,7 @@ export default function AnnotatedDonutChart({ data }: { data: any[] }) {
       </div>
 
       {/* ── Category Breakdown Legend ── */}
-      <div className="flex flex-col gap-1.5 pt-4 mt-2 border-t border-p-outline">
+      <ul className="flex flex-col gap-1 pt-3 mt-2 border-t border-p-outline">
         {data.map((d: any) => {
           const isHovered = hoveredCategory === d.category;
           const isDimmed = hoveredCategory !== null && !isHovered;
@@ -134,39 +136,40 @@ export default function AnnotatedDonutChart({ data }: { data: any[] }) {
           const IconComponent = getCategoryIcon(d.icon) ?? Tag;
 
           return (
-            <div
-              key={d.category}
-              onMouseEnter={() => setHoveredCategory(d.category)}
-              onMouseLeave={() => setHoveredCategory(null)}
-              onClick={() => setHoveredCategory(prev => prev === d.category ? null : d.category)}
-              className={`flex items-center justify-between p-2 rounded-xl transition-all cursor-pointer ${
+            <li key={d.category}><button
+              type="button"
+              aria-pressed={selected === d.category}
+              onMouseEnter={() => setHovered(d.category)}
+              onMouseLeave={() => setHovered(null)}
+              onClick={() => setSelected(prev => prev === d.category ? null : d.category)}
+              className={`flex w-full items-center justify-between min-h-11 p-2 rounded-xl transition-colors text-left ${
                 isHovered
-                  ? 'bg-white/[0.08] ring-1 ring-p-outline shadow-sm'
+                  ? 'bg-p-surface-high ring-1 ring-p-outline'
                   : isDimmed
-                    ? 'opacity-40 hover:opacity-80'
-                    : 'hover:bg-white/[0.04]'
+                    ? 'bg-p-bg'
+                    : 'hover:bg-p-surface-high'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
                 <span
                   className="w-2.5 h-2.5 rounded-full flex-shrink-0"
                   style={{ backgroundColor: colorScale(d.category) }}
                 />
-                <IconComponent size={14} className="text-p-text-sub flex-shrink-0" />
-                <span className="text-xs font-semibold text-p-text truncate">
+                <IconComponent size={14} className="text-p-text-sub flex-shrink-0" aria-hidden="true" />
+                <span className="text-xs font-semibold text-p-text">
                   {d.category}
                 </span>
-                <span className="text-[10px] font-medium mono-num text-p-text-dim bg-white/[0.04] px-1.5 py-0.5 rounded-md border border-p-outline/40 flex-shrink-0">
+                <span className="text-[10px] font-medium mono-num text-p-text-sub bg-p-bg px-1.5 py-0.5 rounded-md border border-p-outline flex-shrink-0">
                   {pct}%
                 </span>
-              </div>
+              </span>
               <span className="mono-num font-semibold text-xs text-p-text flex-shrink-0 ml-2">
                 {formatCurrency(d.total, currency)}
               </span>
-            </div>
+            </button></li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 }

@@ -92,10 +92,7 @@ export default function TreemapChart({ data }: { data: any[] }) {
                               y={nodeHeight / 2}
                               textAnchor="middle"
                               dominantBaseline="middle"
-                              fill="#ffffff"
-                              stroke="rgba(0,0,0,0.45)"
-                              strokeWidth={3}
-                              paintOrder="stroke fill"
+                              fill="#10211f"
                               className="font-bold text-xs"
                             >
                               {category}
@@ -125,14 +122,15 @@ export default function TreemapChart({ data }: { data: any[] }) {
                                   height={pillH}
                                   rx={6}
                                   ry={6}
-                                  fill="rgba(15,15,25,0.88)"
+                                  fill="var(--color-p-surface)"
+                                  stroke="var(--color-p-outline)"
                                 />
                                 <text
                                   x={clampedX + pillW / 2}
                                   y={-pillH / 2 - 6}
                                   textAnchor="middle"
                                   dominantBaseline="middle"
-                                  fill="#f0eeff"
+                                  fill="var(--color-p-text)"
                                   fontSize={10}
                                   fontWeight="700"
                                 >

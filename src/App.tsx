@@ -93,8 +93,12 @@ function Workspace() {
     <HashRouter>
       <RouteScroll />
       <div className="expense-shell">
-        <main>
-          <Suspense fallback={<p className="phase-page" role="status">Loading…</p>}>
+        <a className="workspace-skip" href="#workspace-content" onClick={event => {
+          event.preventDefault();
+          document.getElementById('workspace-content')?.focus();
+        }}>Skip to content</a>
+        <main id="workspace-content" className="expense-main" tabIndex={-1}>
+          <Suspense fallback={<div className="phase-page"><p className="workspace-loading" role="status">Loading workspace…</p></div>}>
             <Routes>
               <Route path="/" element={<Dashboard />} />
               <Route path="/history" element={<History />} />

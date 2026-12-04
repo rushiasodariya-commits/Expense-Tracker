@@ -96,6 +96,18 @@ describe('local statement parsing', () => {
     expect(sanitizeStatementDescription('Synthetic Grocer, mobile: +91 12345 67890; phone recharge')).toBe('Synthetic Grocer, phone recharge');
   });
 
+  it('retains the full available sanitized name independently of the legacy matching fields', () => {
+    const name = 'Synthetic Counterparty ' + 'Long Business Name '.repeat(14) + 'Sanit...';
+    const sheet = { name: 'Synthetic', rows: [
+      ['Date', 'Description', 'Debit'],
+      ['2025-01-04', 'UPI/' + name + '/synthetic@okaxis', '50.40'],
+    ] };
+    const [row] = parseStatement(sheet, detectStatementMapping(sheet)!).rows;
+    expect(row.displayMerchant).toBe(name);
+    expect(row.merchant).toBe(name.slice(0, 65));
+    expect(row.displayMerchant).not.toContain('synthetic@okaxis');
+  });
+
   it.each(['xls', 'xlsx'] as const)('reads %s sheet dates and preserves precision for validation', async extension => {
     const workbook = xlsx.utils.book_new();
     const worksheet = xlsx.utils.aoa_to_sheet([
@@ -109,6 +121,7 @@ describe('local statement parsing', () => {
     xlsx.utils.book_append_sheet(workbook, worksheet, 'Synthetic statement');
     const data = xlsx.write(workbook, { type: 'array', bookType: extension, compression: true }) as ArrayBuffer;
     const [sheet] = await readSpreadsheetStatement(data, extension);
+    expect(await readSpreadsheetStatement(data, extension === 'xls' ? 'xlsx' : 'xls')).toEqual([sheet]);
     const parsed = parseStatement(sheet, detectStatementMapping(sheet)!);
     expect(parsed.rows).toMatchObject([{ amountCents: 12_950, date: '2025-04-11', direction: 'debit' }]);
     expect(parsed.issues.map(issue => issue.sourceRow)).toEqual([3, 4]);
@@ -119,6 +132,29 @@ describe('local statement parsing', () => {
     await expect(readSpreadsheetStatement(bytes('PK\u0003\u0004garbage'), 'xlsx')).rejects.toThrow(StatementReadError);
     await expect(readSpreadsheetStatement(bytes('<html>statement</html>'), 'xls')).rejects.toThrow(StatementReadError);
     expect(() => pdfStatementTable([[{ text: 'Synthetic PDF without a table', x: 10, y: 10, width: 40, height: 10 }]])).toThrow(/CSV or Excel/);
+  });
+
+  it('skips narrowly recognized footer metadata and retains genuine bad rows', () => {
+    const sheet = { name: 'Synthetic', rows: [
+      ['Date', 'Description', 'Debit', 'Credit', 'Balance'],
+      ['2025-01-02', 'Synthetic Grocer', '20', '', '100'],
+      ['', '*****', '===', '', ''],
+      ['', 'Statement Summary', '', '', ''],
+      ['', 'Available Balance', '', '', '100'],
+      ['', 'Debit Count', '1', '', ''],
+      ['', 'Credit Count', '', '0', ''],
+      ['', 'Statement Generated On: 02-Jan-2025', '', '', ''],
+      ['', 'Bank Details: Synthetic Co-op', '', '', ''],
+      ['', 'End of Statement', '', '', ''],
+      ['31/02/2025', 'Bank Details', '10', '', ''],
+      ['', 'Unknown missing-date payment', '42', '', ''],
+      ['2025-01-03', 'Invalid Amount', 'x', '', ''],
+      ['', 'Debit', '42', '', ''],
+    ] };
+    const result = parseStatement(sheet, detectStatementMapping(sheet)!);
+    expect(result.rows).toHaveLength(1);
+    expect(result.ignored).toBe(8);
+    expect(result.issues.map(issue => issue.sourceRow)).toEqual([11, 12, 13, 14]);
   });
 
   it('reads position-based PDF columns and refuses an incompatible table on a later page', () => {

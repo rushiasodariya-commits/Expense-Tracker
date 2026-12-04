@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, Delete } from 'lucide-react';
+import './entry-design.css';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
@@ -122,7 +123,7 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
             if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return;
             if (keys.includes(event.key)) { event.preventDefault(); keypress(event.key); }
           }}>
-          <form className="phase-entry-shell" onSubmit={event => { event.preventDefault(); void save(); }}>
+          <form className="phase-entry-shell quick-entry-form" onSubmit={event => { event.preventDefault(); void save(); }}>
             <header className="phase-header phase-entry-header">
               <button ref={closeButton} type="button" className="phase-icon-button" onClick={closeQuickEntry} disabled={busy} aria-label="Back"><ArrowLeft size={21} aria-hidden="true" /></button>
               <Dialog.Title className="phase-grow">Quick expense</Dialog.Title>
@@ -161,21 +162,23 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
               </select>}
               {!accounts.length && <p className="phase-muted">{accountsLoading ? 'Loading accounts…' : <Link to="/accounts?panel=accounts" onClick={closeQuickEntry} className="phase-link">Set up an account</Link>}</p>}
             </section>
-            <input type="text" maxLength={512} className="phase-field" list="quick-merchants" autoComplete="off" placeholder="Add note (optional)"
+            <input type="text" maxLength={512} className="phase-field quick-entry-note" list="quick-merchants" autoComplete="off" placeholder="Add note (optional)"
               aria-label="Note" value={draft.note} onChange={event => updateDraft({ note: event.target.value })} />
             <datalist id="quick-merchants">{suggestedNotes.map(([note]) => <option value={note} key={note} />)}</datalist>
-            {error && <p className="phase-negative" role="alert">{error}</p>}
-            <button className="phase-save" type="submit" disabled={!amount || !accountId || !categoryId || busy}>
-              {busy ? 'Saving…' : `Save expense · ${saveLabel}`}
-            </button>
             <div className="phase-entry-footer">
+              <details className="quick-entry-details">
+                <summary className="phase-link">{draft.method ? 'Payment method · ' + draft.method : 'Add payment method'}</summary>
+                <input className="phase-field" maxLength={40} aria-label="Payment method" placeholder="e.g. UPI or card" value={draft.method}
+                  onChange={event => updateDraft({ method: event.target.value })} />
+              </details>
               <button type="button" className="phase-link" disabled={busy} onClick={() => { update({ draft: undefined }); closeQuickEntry(); }}>Discard draft</button>
             </div>
-            <details className="text-center">
-              <summary className="phase-link">{draft.method ? 'Payment method · ' + draft.method : 'Add payment method'}</summary>
-              <input className="phase-field" maxLength={40} aria-label="Payment method" placeholder="e.g. UPI or card" value={draft.method}
-                onChange={event => updateDraft({ method: event.target.value })} />
-            </details>
+            <div className="quick-entry-actions">
+              {error && <p className="phase-negative" role="alert">{error}</p>}
+              <button className="phase-save" type="submit" disabled={!amount || !accountId || !categoryId || busy}>
+                {busy ? 'Saving…' : `Save expense · ${saveLabel}`}
+              </button>
+            </div>
           </form>
         </Dialog.Content>
       </Dialog.Portal>

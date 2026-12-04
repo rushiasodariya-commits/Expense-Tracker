@@ -94,12 +94,12 @@ export default function AccountManager({ open, onClose }: { open: boolean; onClo
     <Dialog.Root open={open} onOpenChange={v => !v && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm animate-in fade-in" />
-        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet p-6 pb-10 max-h-[85vh] overflow-y-auto animate-in slide-in-from-bottom duration-300">
-          <div className="flex items-center justify-between mb-6">
+        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet settings-manager overflow-y-auto animate-in slide-in-from-bottom duration-300">
+          <div className="settings-manager-title">
             <Dialog.Title className="text-lg font-bold flex items-center gap-2">
               <Wallet size={20} className="text-p-primary" /> Accounts
             </Dialog.Title>
-            <Dialog.Close aria-label="Close accounts" className="w-8 h-8 rounded-full bg-white/[0.05] flex items-center justify-center hover:bg-white/10 transition-colors">
+            <Dialog.Close aria-label="Close accounts" className="phase-icon-button">
               <X size={16} className="text-p-text-sub" />
             </Dialog.Close>
           </div>
@@ -114,19 +114,19 @@ export default function AccountManager({ open, onClose }: { open: boolean; onClo
               return (
                 <div key={a.id}>
                   <div
-                    className={`flex items-center justify-between rounded-2xl p-4 border transition-all cursor-pointer ${
+                    className={`flex items-center justify-between gap-2 rounded-xl p-3 border transition-all ${
                       isEditing ? 'border-p-primary ring-1 ring-p-primary/50 bg-p-bg' : 'border-p-outline hover:border-p-primary-border/50 hover:bg-p-surface-high bg-p-bg'
                     } ${a.is_hidden ? 'opacity-50 grayscale' : ''}`}
                   >
-                    <button type="button" className="text-left min-w-0" aria-label={`Edit ${a.name}`} onClick={() => startEdit(a)}>
+                    <button type="button" className="text-left min-w-0 settings-manager-choice" aria-label={`Edit ${a.name}`} onClick={() => startEdit(a)}>
                       <p className="font-semibold text-sm">{a.name}</p>
                       <p className="mono-num text-p-text-sub">{formatCurrency(a.starting_balance_cents, currency)} starting</p>
                     </button>
                     <div className="flex items-center gap-2">
-                      <button onClick={(e) => handleToggleHide(a.id, a.is_hidden, e)} className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/[0.04] border border-p-outline hover:border-p-primary-border text-p-text-sub transition-colors">
+                      <button onClick={(e) => handleToggleHide(a.id, a.is_hidden, e)} className="phase-chip">
                         {a.is_hidden ? 'Show' : 'Hide'}
                       </button>
-                      <button aria-label={`Delete ${a.name}`} onClick={(e) => handleDelete(a.id, a.name, e)} className="w-8 h-8 rounded-full hover:bg-p-rose-dim text-p-text-sub hover:text-p-rose flex items-center justify-center transition-colors">
+                      <button aria-label={`Delete ${a.name}`} onClick={(e) => handleDelete(a.id, a.name, e)} className="phase-icon-button text-p-rose">
                         <Trash2 size={14} />
                       </button>
                     </div>
@@ -136,7 +136,7 @@ export default function AccountManager({ open, onClose }: { open: boolean; onClo
                     <div className="mt-2 p-4 rounded-2xl bg-p-surface border border-p-primary-border flex flex-col gap-3 mb-2 animate-in slide-in-from-top-2">
                       <div className="flex items-center justify-between">
                         <p className="text-xs font-semibold text-p-primary uppercase tracking-widest">Edit Account</p>
-                        <button aria-label="Cancel account edit" onClick={cancelEdit} className="text-p-text-sub hover:text-p-text"><X size={14} /></button>
+                        <button aria-label="Cancel account edit" onClick={cancelEdit} className="phase-icon-button"><X size={14} aria-hidden="true" /></button>
                       </div>
                       <input aria-label="Account name" value={editName} onChange={e => setEditName(e.target.value)} placeholder="Account name…" className="p-input" />
                       {!masked && <input aria-label="Starting balance" value={editBalance} onChange={e => setEditBalance(e.target.value)} inputMode="decimal" placeholder={`Starting balance (${currency})`} className="p-input" />}

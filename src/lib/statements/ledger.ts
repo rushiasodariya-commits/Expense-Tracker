@@ -4,7 +4,8 @@ import { useOwnerStore } from '../ownerPreferences';
 import { powerSync } from '../powersync/db';
 import { assertPostingCanDetach, insertPosting, isRefundablePosting, validatePostingReferences, type Posting } from '../transactions';
 import { isStatementCredit, privateStatementText, readStatementPosting, statementDate, statementDirection,
-  statementPostingType, validateStatementAmount, type StatementClassification, type StatementDraft } from './accounting';
+  sanitizeStatementName, statementPostingType, validateStatementAmount, type StatementClassification, type StatementDraft } from './accounting';
+import { statementPartyKey, validateStatementName } from './displayNames';
 import { matchStatementDuplicates, statementIdentities } from './duplicates';
 import type { StatementRow } from './parser';
 
@@ -89,12 +90,15 @@ export async function commitStatementBatch({ ownerId, accountId, drafts }: {
   if (!drafts.length || drafts.length > maxStatementBatchSize) throw new Error('Choose between 1 and 2,000 statement rows per import.');
   if (new Set(drafts.map(({ row }) => row.sourceRow)).size !== drafts.length) throw new Error('Statement row IDs must be unique.');
   const rows = drafts.map(draft => draft.row);
-  const identities = await statementIdentities(rows, accountId, ownerId);
+  const [identities, partyKeys] = await Promise.all([
+    statementIdentities(rows, accountId, ownerId),
+    Promise.all(rows.map(row => statementPartyKey(ownerId, row.merchantId))),
+  ]);
   return powerSync.writeTransaction(async tx => {
     assertOwner(ownerId);
     const existing = await tx.getAll<Posting>('SELECT * FROM transactions WHERE user_id=? AND account_id=?', [ownerId, accountId]);
     const matches = matchStatementDuplicates(rows, identities, [...existing, ...await statementTrash(tx, ownerId)], accountId, ownerId);
-    const candidates = drafts.map((draft, index) => ({ draft, match: matches[index] }));
+    const candidates = drafts.map((draft, index) => ({ draft, match: matches[index], partyKey: partyKeys[index] }));
     const pending = candidates.filter(({ draft, match }) => !draft.skip && (match.status === 'new' ||
       (match.status === 'possible' && draft.allowPossibleDuplicate)));
     const now = new Date().toISOString();
@@ -109,7 +113,7 @@ export async function commitStatementBatch({ ownerId, accountId, drafts }: {
     // Post original expenses first so credits can link to other rows in this transaction.
     pending.sort((a, b) => Number(isStatementCredit(a.draft.classification)) - Number(isStatementCredit(b.draft.classification)));
     const categoryIds = new Set((await tx.getAll<{ id: string }>('SELECT id FROM categories WHERE user_id=?', [ownerId])).map(row => row.id));
-    for (const { draft, match } of pending) {
+    for (const { draft, match, partyKey } of pending) {
       const { row, classification } = draft;
       validateStatementAmount(row.amountCents);
       const fields: Record<string, string[]> = {
@@ -119,6 +123,9 @@ export async function commitStatementBatch({ ownerId, accountId, drafts }: {
       if (match.legacyTokens.length) fields['stmt-token'] = match.legacyTokens;
       if (row.method) fields.method = [privateStatementText(row.method)];
       if (row.merchant) fields.merchant = [displayText(row.merchant, row)];
+      if (partyKey) fields['stmt-party'] = [partyKey];
+      const displayName = draft.displayName ?? sanitizeStatementName(row.displayMerchant);
+      if (displayName) fields['stmt-name'] = [validateStatementName(displayName)];
       const posting: Posting = {
         id: match.id, user_id: ownerId, account_id: accountId, type: statementPostingType(row.direction, classification),
         occurred_at: statementDate(row.date), created_at: now, category_id: null, debt_id: null, amount_cents: row.amountCents,
@@ -136,6 +143,19 @@ export async function commitStatementBatch({ ownerId, accountId, drafts }: {
 
 export async function updateStatementPosting(ownerId: string, id: string, change: Change) {
   return updateStatementPostings(ownerId, [{ ...change, id }]);
+}
+
+export async function renameStatementPosting(ownerId: string, id: string, proposed: string) {
+  assertOwner(ownerId);
+  const name = validateStatementName(proposed);
+  await powerSync.writeTransaction(async tx => {
+    assertOwner(ownerId);
+    const posting = await tx.getOptional<Posting>('SELECT * FROM transactions WHERE user_id=? AND id=?', [ownerId, id]);
+    if (!posting || !readStatementPosting(posting)) throw new Error('This statement posting is no longer available.');
+    const { text, fields } = readNote(posting.note);
+    fields['stmt-name'] = [name];
+    await tx.execute('UPDATE transactions SET note=? WHERE user_id=? AND id=?', [writeNote(text, fields), ownerId, id]);
+  });
 }
 
 export async function updateStatementPostings(ownerId: string, changes: readonly (Change & { id: string })[]) {

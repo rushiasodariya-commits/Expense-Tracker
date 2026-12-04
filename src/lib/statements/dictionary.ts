@@ -22,7 +22,7 @@ interface MerchantEntry {
 
 // Category-less entries represent merchants with several plausible purposes.
 export const statementMerchants: readonly MerchantEntry[] = [
-  { name: 'Zomato', category: 'dining', aliases: ['Zomato', 'Zomato Online', 'Eternal Zomato'] },
+  { name: 'Zomato', category: 'dining', aliases: ['Zomato', 'Zomato Online', 'Eternal Zomato', 'Zomato Media Private', 'Zomato Media Pvt', 'Zomato Media'] },
   { name: 'Swiggy', aliases: ['Swiggy', 'Bundl Technologies'] },
   { name: 'Swiggy Instamart', category: 'groceries', aliases: ['Swiggy Instamart', 'Instamart'] },
   { name: 'Swiggy Food', category: 'dining', aliases: ['Swiggy Food', 'Swiggy Food Delivery'] },
@@ -69,6 +69,11 @@ export const statementMerchants: readonly MerchantEntry[] = [
   { name: 'BSNL', category: 'utilities', aliases: ['BSNL', 'Bharat Sanchar Nigam'] },
   { name: 'Coursera', category: 'education', aliases: ['Coursera'] },
   { name: 'Udemy', category: 'education', aliases: ['Udemy'] },
+  { name: 'Pizza Hut', category: 'dining', aliases: ['Pizza Hut', 'Pizzahut'] },
+  { name: 'Haldiram’s', category: 'dining', aliases: ['Haldirams', 'Haldiram Foods'] },
+  { name: 'Burger King', category: 'dining', aliases: ['Burger King', 'Restaurant Brands Asia'] },
+  { name: 'Sony LIV', category: 'entertainment', aliases: ['Sony LIV', 'SonyLIV'] },
+  { name: 'ZEE5', category: 'entertainment', aliases: ['ZEE5', 'Zee 5'] },
   { name: 'Paytm', intermediary: true, aliases: ['Paytm', 'Paytm Payments', 'One97 Communications'] },
   { name: 'PhonePe', intermediary: true, aliases: ['PhonePe', 'Phone Pe'] },
   { name: 'Google Pay', intermediary: true, aliases: ['Google Pay', 'GPay', 'G Pay'] },
@@ -88,4 +93,15 @@ export const transactionDescriptions: readonly [MerchantCategory, RegExp][] = [
   ['education', /\b(?:tuition fees?|college fees?|school fees?|exam fees?)\b/],
   ['health', /\b(?:pharmacy purchase|medical bill|hospital bill|doctor consultation)\b/],
   ['utilities', /\b(?:electricity bill|water bill|gas bill|mobile recharge|broadband bill)\b/],
+];
+
+// Strong trades belong to the named payee segment. Generic legal and business terms do not establish a purpose.
+export const merchantTrades: readonly [MerchantCategory, RegExp][] = [
+  ['dining', /\b(?:food(?:s|works| management)?|cafe|restaurant|canteen|bakery|pancakes?)\b/],
+  ['education', /\b(?:stationery|book\s?store|printing|booksellers)\b/],
+  ['health', /\b(?:pharmacy|chemist|diagnostic lab|medical store)\b/],
+  ['groceries', /\b(?:supermarket|grocery|groceries|provision store)\b/],
+  ['travel', /\b(?:taxi|cabs|bus transport|passenger transport)\b/],
+  ['utilities', /\b(?:telecom|broadband|internet service provider)\b/],
+  ['entertainment', /\b(?:cinemas?|streaming subscription)\b/],
 ];

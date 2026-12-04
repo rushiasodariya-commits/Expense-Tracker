@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import path from 'path';
+import { cloudInPlaceEnvironment, cloudReleaseCommit, fixtureMode, previewMode, productionMode, productionProject } from './supabase/inplace/cloud-release.mjs';
 
 const getBasePath = () => {
   if (process.env.GITHUB_REPOSITORY) {
@@ -25,17 +26,24 @@ export default defineConfig(({ mode, command, isPreview }) => {
   const multiuser = mode === 'multiuser';
   const inplace = mode === 'inplace';
   const fixture = mode === 'inplace-fixture' || mode === 'inplace-legacy-fixture';
+  const cloudInPlace = mode === productionMode || mode === fixtureMode;
+  const cloudPreview = mode === previewMode;
+  const cloudBuild = command === 'build' && (cloudInPlace || cloudPreview);
+  const release = cloudBuild ? cloudReleaseCommit(mode) : undefined;
+  const cloudValues = cloudInPlace && !isPreview ? cloudInPlaceEnvironment(mode) : undefined;
   const personalBackend = rehearsal || inplace;
   const rehearsalEnv = path.resolve(import.meta.dirname, '.phase5d-local');
   const multiuserEnv = path.resolve(import.meta.dirname, '.multiuser-local');
   const fixtureEnv = path.resolve(import.meta.dirname, '.inplace-local');
+  const envDir = fixture ? fixtureEnv : multiuser ? multiuserEnv : personalBackend ? rehearsalEnv :
+    mode === 'demo' || mode === 'test' || cloudInPlace || cloudPreview || process.env.EXPENSE_TRACKER_CONFIG_FREE_BUILD === '1' ? false : undefined;
   let netlifyHeaders: string | undefined;
   if (personalBackend && !isPreview) {
     if (inplace && Object.keys(process.env).some(key => key.startsWith('VITE_'))) {
       throw new Error('In-place builds require the existing personal browser configuration without shell overrides.');
     }
     const values = loadEnv(mode, rehearsalEnv, 'VITE_');
-    if (values.VITE_SUPABASE_URL?.replace(/\/$/, '') !== 'https://vwstkkuydxioacskwwdk.supabase.co') {
+    if (values.VITE_SUPABASE_URL?.replace(/\/$/, '') !== `https://${productionProject}.supabase.co`) {
       throw new Error('Rehearsal mode requires the verified rehearsal Supabase URL in .phase5d-local/.env.');
     }
     if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(values.VITE_SUPABASE_ANON_KEY ?? '')) {
@@ -58,6 +66,12 @@ export default defineConfig(({ mode, command, isPreview }) => {
         .replace('{{POWERSYNC_WEBSOCKET}}', 'wss://' + sync.host);
     }
   }
+  if (cloudBuild) {
+    const connections = cloudValues ? [new URL(cloudValues.VITE_SUPABASE_URL).origin,
+      new URL(cloudValues.VITE_POWERSYNC_URL).origin, `wss://${new URL(cloudValues.VITE_POWERSYNC_URL).host}`] : [];
+    netlifyHeaders = readFileSync(new URL('./supabase/inplace/netlify-headers', import.meta.url), 'utf8')
+      .replace(' {{SUPABASE_ORIGIN}} {{POWERSYNC_ORIGIN}} {{POWERSYNC_WEBSOCKET}}', connections.map(origin => ' ' + origin).join(''));
+  }
   if (fixture && !isPreview) {
     const values = loadEnv(mode, fixtureEnv, 'VITE_');
     if (values.VITE_SUPABASE_URL !== 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co' ||
@@ -77,7 +91,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     const privateConfig = existsSync(privateEnvFile) ? readFileSync(privateEnvFile, 'utf8') : '';
     const privateEndpoint = parseEnv(privateConfig).VITE_POWERSYNC_URL?.replace(/\/$/, '');
     const sharedKeys = ['VITE_MULTIUSER_PROJECT_REF', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_POWERSYNC_URL', 'VITE_STATEMENT_IMPORT_ENABLED'];
-    if (!ref || !/^[a-z0-9]{20}$/.test(ref) || ref === 'vwstkkuydxioacskwwdk' ||
+    if (!ref || !/^[a-z0-9]{20}$/.test(ref) || ref === productionProject ||
         values.VITE_SUPABASE_URL !== `https://${ref}.supabase.co` ||
         !/^sb_publishable_[A-Za-z0-9_-]+$/.test(values.VITE_SUPABASE_ANON_KEY ?? '') ||
         !endpoint || !/^https:\/\/[a-z0-9-]+\.powersync\.journeyapps\.com$/.test(endpoint) || endpoint === privateEndpoint ||
@@ -86,10 +100,17 @@ export default defineConfig(({ mode, command, isPreview }) => {
     }
   }
   const headersRevision = netlifyHeaders && createHash('sha256').update(netlifyHeaders).digest('hex').slice(0, 16);
+  const statementImport = mode === 'demo' || cloudPreview || cloudValues?.VITE_STATEMENT_IMPORT_ENABLED === 'true' || (envDir !== false &&
+    loadEnv(mode, envDir ?? import.meta.dirname, 'VITE_STATEMENT_IMPORT_ENABLED').VITE_STATEMENT_IMPORT_ENABLED === 'true');
   return {
-  base: personalBackend || multiuser || fixture ? '/' : getBasePath(),
-  envDir: fixture ? fixtureEnv : multiuser ? multiuserEnv :
-    personalBackend ? rehearsalEnv : mode === 'demo' || mode === 'test' || process.env.EXPENSE_TRACKER_CONFIG_FREE_BUILD === '1' ? false : undefined,
+  base: personalBackend || multiuser || fixture || cloudInPlace || cloudPreview ? '/' : getBasePath(),
+  envDir,
+  ...(cloudInPlace || cloudPreview ? { envPrefix: [] } : {}),
+  define: {
+    __STATEMENT_IMPORT_ENABLED__: JSON.stringify(statementImport),
+    ...Object.fromEntries(Object.entries(cloudValues ?? {}).map(([key, value]) => [`import.meta.env.${key}`, JSON.stringify(value)])),
+  },
+  ...(cloudBuild ? { build: { outDir: 'netlify-publish', emptyOutDir: true } } : {}),
   ...(rehearsal && command === 'build' ? { build: { outDir: '.phase5d-app' } } : {}),
   ...(multiuser && command === 'build' ? { build: { outDir: '.multiuser-app' } } : {}),
   ...(inplace && command === 'build' ? { build: { outDir: '.inplace-app' } } : {}),
@@ -97,16 +118,21 @@ export default defineConfig(({ mode, command, isPreview }) => {
   plugins: [
     tailwindcss(),
     react(),
-    (multiuser || inplace || fixture) && {
-      name: 'expense-tracker-public-privacy-page',
+    (multiuser || inplace || fixture || cloudBuild) && {
+      name: 'expense-tracker-release-files',
+      transformIndexHtml() {
+        return release ? [{ tag: 'meta', attrs: { name: 'expense-tracker-release', content: release } }] : [];
+      },
       async generateBundle() {
         this.emitFile({ type: 'asset', fileName: 'privacy.html', source: await readFile(new URL('./supabase/multiuser/privacy.html', import.meta.url), 'utf8') });
         if (netlifyHeaders) this.emitFile({ type: 'asset', fileName: '_headers', source: netlifyHeaders });
+        if (release) this.emitFile({ type: 'asset', fileName: 'release.json', source: JSON.stringify({ commit: release, mode }) + '\n' });
       },
     },
     VitePWA({
       useCredentials: true,
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
+      injectRegister: false,
       includeAssets: ['favicon.svg', 'apple-touch-icon.jpg', 'logo.jpg'],
       manifest: {
         name: 'Expense Tracker',
@@ -138,6 +164,9 @@ export default defineConfig(({ mode, command, isPreview }) => {
         ],
       },
       workbox: {
+        skipWaiting: false,
+        clientsClaim: true,
+        navigateFallbackDenylist: [/\/[^/?]+\.[a-z\d]+(?:\?|$)/i],
         importScripts: ['expense-share.js'],
         maximumFileSizeToCacheInBytes: 5000000,
         globPatterns: ['**/*.{js,mjs,wasm,css,html}'],
@@ -147,7 +176,9 @@ export default defineConfig(({ mode, command, isPreview }) => {
             ? { ...entry, revision: (entry.revision ?? '') + '-' + headersRevision }
             : entry),
         })] : [],
-        globIgnores: ['**/tesseract-core-*.wasm-*.js'],
+        globIgnores: ['**/tesseract-core-*.wasm-*.js', ...(!statementImport ? [
+          '**/StatementImport-*', '**/parser.worker-*', '**/xlsx-*', '**/pdf-*', '**/pdf.worker.min-*',
+        ] : [])],
         runtimeCaching: [{
           urlPattern: ({ sameOrigin, url }) => sameOrigin && /\/assets\/tesseract-core-[\w.-]+\.wasm-[\w-]+\.js$/.test(url.pathname),
           handler: 'CacheFirst',

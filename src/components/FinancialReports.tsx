@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CalendarDays, Download, Wallet } from 'lucide-react';
 import { useReport } from '../lib/hooks/useReports';
 import { accountCashChange, categoryChanges, reportCsv, reportPeriods, reportRanges, type ReportRange } from '../lib/reporting';
 import { localDate } from '../lib/ledger';
@@ -16,6 +16,21 @@ const labels: Record<ReportRange, string> = { 'this month': 'This month', 'last 
 function MoneyLines({ rows, money }: { rows: [string, number][]; money: (value: number) => string }) {
   return <dl className="report-money-lines">{rows.map(([label, value]) => <div className="phase-list-line" key={label}>
     <dt>{label}</dt><dd className="phase-money">{money(value)}</dd>
+  </div>)}</dl>;
+}
+
+function PeriodTotals({ report, cash, money }: { report: NonNullable<ReturnType<typeof useReport>['data']>['current']; cash: boolean; money: (value: number) => string }) {
+  const metrics = cash ? [
+    { label: 'Total incoming cash movements', value: report.totals.cashIn + report.totals.transferIn, icon: ArrowDownLeft },
+    { label: 'Total outgoing cash movements', value: report.totals.cashOut + report.totals.transferOut, icon: ArrowUpRight },
+    { label: 'Account cash change', value: accountCashChange(report.totals), icon: Wallet },
+  ] : [
+    { label: 'Personal spending', value: report.totals.spend, icon: Wallet },
+    { label: 'Earned income', value: report.totals.income, icon: ArrowDownLeft },
+    { label: 'Daily spending average', value: report.dailyAverage ?? 0, icon: CalendarDays },
+  ];
+  return <dl className="report-key-metrics">{metrics.map(({ label, value, icon: Icon }) => <div key={label}>
+    <dt><Icon size={16} aria-hidden="true" />{label}</dt><dd className="phase-money">{money(value)}</dd>
   </div>)}</dl>;
 }
 
@@ -36,7 +51,7 @@ export default function FinancialReports() {
   const money = (amount: number) => formatCurrency(amount, currency, true);
 
   return <>
-    <section className="phase-card report-wide">
+    <section className="phase-card report-wide report-controls">
       <h2>{range === 'year' ? 'Annual report' : range === 'this month' || range === 'last month' ? 'Monthly report' : 'Period report'}</h2>
       <div className="phase-form-grid mt-2">
         <label>Report period<select className="phase-field" value={range} onChange={e => { setRange(e.target.value as ReportRange); setExported(''); }}>
@@ -45,31 +60,31 @@ export default function FinancialReports() {
         {range === 'custom' && <><label>From date<input className="phase-field" type="date" max={today} value={custom.start} onChange={e => { setCustom({ ...custom, start: e.target.value }); setExported(''); }} /></label>
           <label>Through date<input className="phase-field" type="date" max={today} value={custom.end} onChange={e => { setCustom({ ...custom, end: e.target.value }); setExported(''); }} /></label></>}
       </div>
-      <div className="phase-actions">
-        <button className="phase-chip" aria-pressed={!cash} onClick={() => { setCash(false); setExported(''); }}>Personal spending</button>
-        <button className="phase-chip" aria-pressed={cash} onClick={() => { setCash(true); setExported(''); }}>Cash flow</button>
-        {periods && report && !!report.days.length && <button className="phase-chip" onClick={() => {
+      <div className="report-control-actions">
+        <div className="ledger-view-switch" role="group" aria-label="Report type">
+          <button className="phase-chip" aria-pressed={!cash} onClick={() => { setCash(false); setExported(''); }}>Personal spending</button>
+          <button className="phase-chip" aria-pressed={cash} onClick={() => { setCash(true); setExported(''); }}>Cash flow</button>
+        </div>
+        {periods && report && !!report.days.length && <button className="phase-chip ledger-header-link" onClick={() => {
           const mode = cash ? 'cash' : 'personal';
           const name = `expense-report-${mode}-${report.start ?? 'all'}-to-${periods.period.end}.csv`;
           downloadFile(name, reportCsv(report, periods.period, currency, prior, mode), 'text/csv;charset=utf-8'); setExported('CSV download started.');
         }}><Download size={16} aria-hidden="true" /> Export report CSV</button>}
       </div>
       {exported && <p role="status" className="phase-muted">{exported}</p>}
-      {periods && <p className="phase-muted mt-2">{report?.start || periods.period.start || 'First ledger date'} through {periods.period.end} · Kolkata</p>}
+      {periods && <p className="phase-muted report-period"><CalendarDays size={15} aria-hidden="true" />{report?.start || periods.period.start || 'First ledger date'} through {periods.period.end} · Kolkata</p>}
       {!periods && <p role="alert">Enter a valid period ending today or earlier.</p>}
       {periods && (query.isPending ? <p role="status">Loading report…</p> : query.isError ? <p role="alert">Could not load the report. <button className="phase-link" onClick={() => void query.refetch()}>Retry report</button></p> : null)}
     </section>
     {report && periods && (!report.days.length ? <section className="phase-card"><h2>No transactions in this period</h2><p className="phase-muted">Choose another period or open History.</p></section> : <>
-      <section className="phase-card">
+      <section className="phase-card report-wide report-totals">
         <h2>{cash ? 'Account cash movement' : 'Period totals'}</h2>
+        <PeriodTotals report={report} cash={cash} money={money} />
         {cash ? <>
           <MoneyLines money={money} rows={[
-            ['Total incoming cash movements', report.totals.cashIn + report.totals.transferIn],
-            ['Total outgoing cash movements', report.totals.cashOut + report.totals.transferOut],
             ['Other cash received', report.totals.cashIn], ['Other cash paid', report.totals.cashOut],
             ['Transfers and neutral cash in', report.totals.transferIn], ['Transfers and neutral cash out', report.totals.transferOut],
             ['Adjustments', report.totals.adjustments],
-            ['Account cash change', accountCashChange(report.totals)],
           ]} />
           {!!(report.breakdown.savingsAndInvestmentsIn || report.breakdown.savingsAndInvestmentsOut ||
              report.breakdown.unresolvedIn || report.breakdown.unresolvedOut) && <details className="mt-2">
@@ -83,7 +98,6 @@ export default function FinancialReports() {
         </> : <>
           <MoneyLines money={money} rows={[
             ['Gross expenses', report.breakdown.grossExpenses], ['Expense credits', report.breakdown.creditsAgainstExpenses],
-            ['Personal spending', report.totals.spend], ['Earned income', report.totals.income], ['Daily spending average', report.dailyAverage ?? 0],
           ]} />
           {!!report.breakdown.reimbursements && <p className="phase-muted mt-2">Expense credits include {money(report.breakdown.reimbursements)} in reimbursements.</p>}
           <p className="phase-muted mt-2">Average uses all {report.numberOfDays} calendar days in this period, including days with no spending.</p>

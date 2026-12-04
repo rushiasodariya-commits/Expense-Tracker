@@ -45,3 +45,20 @@ Other synthetic cases cover owner isolation, one merchant with several category 
 | Recall among known purposes | 11 of 20 (55.00%) | 16 of 20 (80.00%) |
 
 The audit caught a processor-mediated peer payment whose memo mentioned a merchant, and a card purchase whose category text conflicted with the merchant. The categorizer now preserves uncertainty for the processor payment and ignores generic card and rail fields when locating the merchant. All fourteen explicit flow expectations passed after these fixes. Reusing the audit rows verifies the corrections. The after-fix results are regression results on synthetic data.
+## Post-testing refinement benchmark
+
+Both runs evaluated the same 38 synthetic CSV-shaped rows with the same categories, from the parser onward. The set includes aliases, truncated names, trade names, payment processors, individuals and cash movements. The labels are synthetic and the comparison measures this dataset.
+
+| Metric | Previous | Refined |
+| --- | ---: | ---: |
+| Evaluated | 38 | 38 |
+| Category suggestions | 4 | 21 |
+| Correct suggestions | 4 | 21 |
+| Incorrect suggestions | 0 | 0 |
+| Rows without a category suggestion | 34 | 17 |
+| Precision among suggestions | 100% | 100% |
+| Suggestion coverage | 10.5% | 55.3% |
+| High-confidence expense suggestions | 2 (5.3%) | 15 (39.5%) |
+| Other category suggestions requiring review | 2 | 6 |
+
+Rows without a category include eligible non-expense movements. Merchant rules stay on this device, scoped to the signed-in user. **Remember similar transactions** records a confirmed example. **Remember this merchant on this device** saves a debit rule after the ledger change succeeds. Conditional rules remain available. A generic business term, a masked identifier or proximity in date and amount still cannot establish purpose on its own. The previous 34-row comparison now suggests 17 categories, all matching their labels, and all 14 checked cash-flow labels still match.

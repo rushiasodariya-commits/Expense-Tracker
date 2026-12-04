@@ -102,6 +102,14 @@ export async function checkPhaseFour({ call, js, until, click, button, root, siz
   await navigate('/analytics', 'Monthly report');
   await click('Detailed charts and transactions');
   await visible('Daily Trend');
+  assert.equal(await js(button('Detailed charts and transactions') + '.getAttribute("aria-pressed")'), 'true');
+  const legendButton = "document.querySelector('.chart-card ul button[aria-pressed]')";
+  await until(`Boolean(${legendButton})`);
+  await js(legendButton + '.focus()');
+  assert.equal(await js('document.activeElement === ' + legendButton), true);
+  await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  await until(legendButton + '.getAttribute("aria-pressed") === "true"');
   await navigate('/accounts', 'Home widgets');
   await click('Show Monthly insights');
   await click('Show Upcoming subscriptions');
@@ -110,9 +118,10 @@ export async function checkPhaseFour({ call, js, until, click, button, root, siz
   await field('Category color', '#529fef');
   await visible('Restore default color');
   await field('Theme', 'light');
-  await navigate('/', 'Upcoming subscriptions');
-  await visible('Monthly insights');
-  assert.deepEqual(await js("[...document.querySelectorAll('.phase-dashboard-footer section h2')].map(el=>el.textContent)"), ['Upcoming subscriptions','Monthly insights']);
+  await navigate('/', 'Expense Tracker');
+  const widgetHeadings = "[...document.querySelectorAll('.phase-dashboard-footer section h2')].map(el=>el.textContent)";
+  await until(`(${widgetHeadings}).length === 2`);
+  assert.deepEqual(await js(widgetHeadings), ['Upcoming subscriptions','Monthly insights']);
   await until("Boolean(document.querySelector('.phase-home svg[style*=\"82, 159, 239\"]'))");
   await navigate('/accounts?panel=accounts', 'Accounts');
   await click('Edit Bank');

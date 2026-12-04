@@ -1,21 +1,25 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkStatementSync } from './statement-sync-flow.mjs';
 
-const { chromium } = await import(new URL(process.env.EXPENSE_PLAYWRIGHT_MODULE ??
-  '../.multiuser-browser-qa/node_modules/playwright-core/index.mjs', import.meta.url));
+const { chromium } = await import(process.env.EXPENSE_PLAYWRIGHT_MODULE
+  ? new URL(process.env.EXPENSE_PLAYWRIGHT_MODULE, import.meta.url) : 'playwright-core');
 const statementTest = process.argv.includes('--statements');
+const upgradeTest = process.argv.includes('--upgrade');
+const applyUpdate = process.argv.includes('--apply-update');
 const root = new URL(process.env.EXPENSE_CSP_BUILD ?? '../.inplace-app/', import.meta.url);
+const previousRoot = process.env.EXPENSE_CSP_PREVIOUS && new URL(process.env.EXPENSE_CSP_PREVIOUS, import.meta.url);
+if (upgradeTest) assert.ok(previousRoot, 'Set EXPENSE_CSP_PREVIOUS to the unpacked previous deployment');
 const fixtures = new URL(process.env.EXPENSE_CSP_FIXTURES ?? '../.inplace-csp-qa/', import.meta.url);
 const freshCache = process.env.EXPENSE_CSP_FRESH_CACHE === '1';
 const [headers, hud, baselineWorker, model] = await Promise.all([
   readFile(new URL('_headers', root), 'utf8'),
-  readFile(new URL('netlify-hud.js', fixtures)),
-  readFile(freshCache ? new URL('sw.js', root) : new URL('previous-sw.js', fixtures)),
-  readFile(new URL('eng.traineddata.gz', fixtures)),
+  upgradeTest ? null : readFile(new URL('netlify-hud.js', fixtures)),
+  upgradeTest ? null : readFile(freshCache ? new URL('sw.js', root) : new URL('previous-sw.js', fixtures)),
+  upgradeTest ? null : readFile(new URL('eng.traineddata.gz', fixtures)),
 ]);
 const oldWorker = freshCache ? baselineWorker.toString().replace(/-[0-9a-f]{16}(?=")/g, '') : baselineWorker;
 const policy = /^\s*Content-Security-Policy: (.+)$/m.exec(headers)?.[1].trim();
@@ -23,23 +27,32 @@ assert.ok(policy);
 const connectSources = /connect-src 'self' ([^;]+)/.exec(policy)[1].split(' ');
 const [supabase, powerSync, , ocrModel] = connectSources;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
-let enforce = false;
+  '.webmanifest': 'application/manifest+json', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.jpg': 'image/jpeg',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.txt': 'text/plain', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+let enforce = upgradeTest;
+let servingPrevious = upgradeTest;
+let hostUnavailable = false;
 const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://localhost').pathname;
+  if (hostUnavailable) return response.destroy();
+  const url = new URL(request.url, 'http://localhost');
+  const path = url.pathname;
   const file = path === '/' ? '/index.html' : path;
   try {
     const type = mime[extname(file)] ?? 'application/octet-stream';
     assert.match(file, /^\/(?:assets\/)?[a-z0-9_.-]+$/i);
     let body = !enforce && file === '/sw.js' ? oldWorker
-      : file === '/netlify-hud.js' ? hud : await readFile(new URL('.' + file, root));
-    if (file === '/index.html') {
+      : file === '/netlify-hud.js' ? hud : await readFile(new URL('.' + file, servingPrevious ? previousRoot : root));
+    if (process.env.EXPENSE_CSP_DEBUG === '1' && file === '/sw.js') {
+      console.log(servingPrevious ? 'Serving previous sw.js' : 'Serving updated sw.js');
+    }
+    if (hud && file === '/index.html' && !url.searchParams.has('artifact')) {
       const badge = '<script async src="/netlify-hud.js" data-nf-variant="public" data-netlify-site-id="c2e89f4d-7a8b-4573-b362-c984f5702e8d" data-app-host="app.netlify.com" data-account-tier="free"></script>';
       body = body.toString().replace('</body>', badge + '</body>');
     }
     response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache',
       ...(enforce && { 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' }) }).end(body);
   } catch {
+    if (process.env.EXPENSE_CSP_DEBUG === '1') console.log('HTTP 404', file);
     response.writeHead(404).end();
   }
 });
@@ -109,7 +122,8 @@ try {
         assert.equal(url.searchParams.get('provider'), 'google');
         assert.equal(url.searchParams.get('redirect_to'), origin + '/');
         assert.ok(url.searchParams.get('code_challenge'));
-        return route.fulfill({ status: 302, headers: { location: 'https://accounts.google.com/o/oauth2/v2/auth' } });
+        // Replay the provider callback without depending on a second cross-origin redirect in Chromium.
+        return route.fulfill({ status: 302, headers: { location: origin + '/?code=local-fixture' } });
       }
       if (url.pathname === '/auth/v1/token') {
         requests.exchange++;
@@ -127,15 +141,12 @@ try {
         assert.equal(request.headers().authorization, 'Bearer ' + token);
         const { request_id, changes } = request.postDataJSON();
         assert.match(request_id, /:\d+$/);
-        if (statementTest) captured.push(changes);
+        if (statementTest || upgradeTest) captured.push(changes);
         else assert.ok(changes.some(change => change.table === 'accounts' &&
           change.data.name === accountName && change.data.user_id === owner));
         return route.fulfill({ status: 204, headers: cors });
       }
       if (url.pathname === '/auth/v1/user') return route.fulfill({ headers: cors, json: session.user });
-    }
-    if (url.origin === 'https://accounts.google.com') {
-      return route.fulfill({ status: 302, headers: { location: origin + '/?code=local-fixture' } });
     }
     if (url.origin === powerSync && url.pathname === '/sync/stream') {
       requests.stream++;
@@ -153,19 +164,213 @@ try {
     unexpected.push(url.origin + url.pathname);
     return route.abort();
   });
+  const page = await openPage(context);
+  if (upgradeTest) {
+    await checkUpgrade(page, context);
+  } else if (statementTest) {
+    await checkStatementSync({ page, context, origin, accountName, owner, captured, errors, unexpected,
+      setOffline: value => { offline = value; }, setEnforced: value => { enforce = value; } });
+    await checkOCR(page);
+    assert.deepEqual(await page.evaluate(() => window.cspViolations), []);
+    assert.deepEqual(errors, []);
+  } else await checkExistingApp(page, context);
+} finally {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+}
+
+async function openPage(context) {
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (process.env.EXPENSE_CSP_DEBUG === '1' && ['error', 'warning'].includes(message.type())) console.log(message.text());
   });
   page.setDefaultTimeout(20000);
-  if (statementTest) {
-    await checkStatementSync({ page, context, origin, accountName, owner, captured, errors, unexpected,
-      setOffline: value => { offline = value; }, setEnforced: value => { enforce = value; } });
-  } else await checkExistingApp(page, context);
-} finally {
-  await browser?.close();
-  await new Promise(resolve => server.close(resolve));
+  return page;
+}
+
+async function checkUpgrade(page, context) {
+  const jsEntry = html => html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
+  const release = html => html.match(/name="expense-tracker-release" content="([0-9a-f]{40})"/)?.[1];
+  const oldHtml = await readFile(new URL('index.html', previousRoot), 'utf8');
+  const newHtml = await readFile(new URL('index.html', root), 'utf8');
+  const oldEntry = jsEntry(oldHtml);
+  const newEntry = jsEntry(newHtml);
+  const nextRelease = release(newHtml);
+  assert.ok(oldEntry && newEntry && (oldEntry !== newEntry || (nextRelease && release(oldHtml) !== nextRelease)));
+  await page.goto(origin);
+  await page.locator(`script[src="${oldEntry}"]`).waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  try {
+    await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  } catch (error) {
+    const location = new URL(page.url());
+    console.error('Synthetic sign-in state', { requests, errors, onAppOrigin: location.origin === origin, hasCallback: location.searchParams.has('code') });
+    throw error;
+  }
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await page.getByText('Synced', { exact: true }).waitFor();
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  if (nextRelease) {
+    const marker = await context.newPage();
+    const result = await marker.goto(origin + '/release.json');
+    assert.equal((await result.json()).commit, release(oldHtml));
+    await marker.close();
+  }
+  const previousDatabases = await page.evaluate(async () => (await indexedDB.databases()).map(db => db.name).sort());
+  assert.ok(previousDatabases.length > 0);
+
+  // Simulate a ledger backend outage while the package host stays reachable.
+  offline = true;
+  await page.getByRole('button', { name: 'Link your first account' }).click();
+  const manager = page.getByRole('dialog', { name: 'Accounts' });
+  await manager.getByPlaceholder(/Account name/).fill(accountName);
+  await manager.getByRole('button', { name: 'Add Account' }).click();
+  await manager.getByText('Account added.').waitFor();
+  assert.equal(requests.uploads, 0);
+
+  const observer = await context.newPage();
+  const devtools = await context.newCDPSession(observer);
+  const previousDevtools = await context.newCDPSession(page);
+  const versions = new Map();
+  const onVersions = event => {
+    for (const version of event.versions) {
+      if (version.scriptURL !== origin + '/sw.js') continue;
+      versions.set(version.versionId, version.status);
+      if (process.env.EXPENSE_CSP_DEBUG === '1') console.log('Worker', version.versionId, version.status);
+    }
+  };
+  devtools.on('ServiceWorker.workerVersionUpdated', onVersions);
+  previousDevtools.on('ServiceWorker.workerVersionUpdated', onVersions);
+  await devtools.send('ServiceWorker.enable');
+  await previousDevtools.send('ServiceWorker.enable');
+  const baseline = await waitForWorker(versions, 'activated');
+  await page.bringToFront();
+  servingPrevious = false;
+  await page.evaluate(async () => {
+    window.upgradeControllerChanged = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { window.upgradeControllerChanged = true; });
+    const registration = await navigator.serviceWorker.ready;
+    await registration.update();
+  });
+  const next = await waitForWorker(versions, 'installed', id => id !== baseline);
+  assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state), 'installed');
+  await page.locator(`script[src="${oldEntry}"]`).waitFor({ state: 'attached' });
+  assert.equal(await page.evaluate(() => window.upgradeControllerChanged), false);
+  await manager.getByRole('button', { name: 'Close accounts' }).click();
+  assert.equal(requests.uploads, 0);
+  let upgraded;
+  let response;
+  if (applyUpdate) {
+    const navigation = page.waitForResponse(result => result.request().isNavigationRequest());
+    await page.getByRole('button', { name: 'Reload app' }).click();
+    assert.ok((await navigation).fromServiceWorker());
+    upgraded = page;
+    await waitForWorker(versions, 'activated', id => id === next);
+    await observer.close();
+    hostUnavailable = true;
+    await context.setOffline(true);
+    response = await upgraded.reload();
+  } else {
+    await page.close();
+    await waitForWorker(versions, 'activated', id => id === next);
+    await observer.close();
+    hostUnavailable = true;
+    await context.setOffline(true);
+    upgraded = await openPage(context);
+    response = await upgraded.goto(origin);
+  }
+  assert.ok(response.fromServiceWorker());
+  assert.equal(response.headers()['content-security-policy'], policy);
+  await upgraded.locator(`script[src="${newEntry}"]`).waitFor({ state: 'attached' });
+  if (nextRelease) await upgraded.locator(`meta[name="expense-tracker-release"][content="${nextRelease}"]`).waitFor({ state: 'attached' });
+  assert.equal(await upgraded.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
+  const updatedDatabases = await upgraded.evaluate(async () => (await indexedDB.databases()).map(db => db.name));
+  assert.ok(previousDatabases.every(name => updatedDatabases.includes(name)));
+  assert.equal(await upgraded.evaluate(() => fetch('/release.json', { cache: 'no-store' }).then(() => true, () => false)), false);
+  assert.equal(requests.uploads, 0);
+  await upgraded.goto(origin + '/#/statements');
+  const statementFile = upgraded.locator('.statement-file input');
+  await statementFile.waitFor({ state: 'attached' });
+  if (process.env.EXPENSE_CSP_WORKBOOK) {
+    // Exercise the XLSX chunk that failed to precache in the original ZIP.
+    await statementFile.setInputFiles(fileURLToPath(new URL(process.env.EXPENSE_CSP_WORKBOOK, import.meta.url)));
+    await upgraded.getByText('2 valid transactions found.').waitFor();
+  }
+  await upgraded.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await upgraded.locator('span').getByText(accountName, { exact: true }).first().waitFor();
+  const upload = upgraded.waitForResponse(result => result.url() === supabase + '/rest/v1/rpc/apply_expense_changes');
+  offline = false;
+  hostUnavailable = false;
+  await context.setOffline(false);
+  await upgraded.evaluate(() => window.dispatchEvent(new Event('online')));
+  assert.equal((await upload).status(), 204);
+  const databaseChunk = (await readdir(new URL('assets/', root))).find(file => /^db-.+\.js$/.test(file));
+  assert.ok(databaseChunk);
+  const queueCount = () => upgraded.evaluate(async chunk => {
+    const module = await import('/assets/' + chunk);
+    const database = Object.values(module).find(value => typeof value.getUploadQueueStats === 'function');
+    return (await database.getUploadQueueStats(false)).count;
+  }, databaseChunk);
+  for (let attempt = 0; attempt < 50 && await queueCount() !== 0; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(await queueCount(), 0);
+  assert.equal(requests.oauth, 1);
+  assert.equal(requests.exchange, 1);
+  assert.equal(requests.uploads, 1);
+  assert.ok(captured.flat().some(change => change.table === 'accounts' && change.data.name === accountName && change.data.user_id === owner));
+  assert.deepEqual(await upgraded.evaluate(() => window.cspViolations), []);
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(errors, []);
+  console.log(`The previous deployment stayed active while open. After ${applyUpdate ? 'selecting Reload app' : 'closing its tab'}, the new build opened offline with the same session and local data, then uploaded the queued write once.`);
+  if (process.env.EXPENSE_CSP_WORKBOOK) console.log('Synthetic XLSX parsed successfully offline after the upgrade.');
+  await checkAssets();
+
+  if (applyUpdate && nextRelease) {
+    servingPrevious = true;
+    await upgraded.evaluate(async () => (await navigator.serviceWorker.ready).update());
+    const reload = upgraded.waitForResponse(result => result.request().isNavigationRequest());
+    await upgraded.getByRole('button', { name: 'Reload app' }).click();
+    assert.ok((await reload).fromServiceWorker());
+    await upgraded.locator(`meta[name="expense-tracker-release"][content="${release(oldHtml)}"]`).waitFor({ state: 'attached' });
+    await upgraded.locator('span').getByText(accountName, { exact: true }).first().waitFor();
+    assert.equal(await upgraded.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
+    assert.equal(requests.uploads, 1);
+    console.log('Publishing the previous package restored its worker and kept the same session and account data.');
+  }
+}
+
+async function waitForWorker(versions, expected, matches = () => true) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const match = [...versions].find(([id, status]) => matches(id) && status === expected);
+    if (match) return match[0];
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.fail(`Expected a service worker in the ${expected} state. Saw ${JSON.stringify([...versions])}.`);
+}
+
+async function checkAssets() {
+  const files = (await readdir(root, { recursive: true, withFileTypes: true }))
+    .filter(file => file.isFile() && file.name !== '_headers')
+    .map(file => file.parentPath.endsWith('assets') ? 'assets/' + file.name : file.name);
+  for (let offset = 0; offset < files.length; offset += 12) {
+    await Promise.all(files.slice(offset, offset + 12).map(async file => {
+      const response = await fetch(origin + '/' + file + '?artifact=1');
+      assert.equal(response.status, 200, file);
+      assert.equal(response.headers.get('content-type'), mime[extname(file)] ?? 'application/octet-stream', file);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(new URL(file, root)), file);
+    }));
+  }
+  console.log(`Verified HTTP status, content type and shipped bytes for ${files.length} files.`);
+}
+
+async function checkOCR(page) {
+  await page.goto(origin + '/#/automation');
+  const scan = page.locator('input[type=file][accept*="image/png"]').first();
+  await scan.setInputFiles(fileURLToPath(new URL('./fixtures/synthetic-receipt.png', import.meta.url)));
+  await page.waitForFunction(() => [...document.querySelectorAll('input')].some(input => input.value === '48.50'), null, { timeout: 45000 });
+  assert.equal(requests.model, 1, 'Scan should use the existing model URL on a cold start');
 }
 
 async function checkExistingApp(page, context) {
@@ -184,6 +389,13 @@ async function checkExistingApp(page, context) {
     const registration = await navigator.serviceWorker.ready;
     const controlChanged = new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
     await registration.update();
+    if (registration.installing) {
+      const installing = registration.installing;
+      await new Promise(resolve => installing.addEventListener('statechange', () => {
+        if (['installed', 'activated', 'redundant'].includes(installing.state)) resolve();
+      }));
+    }
+    registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
     await controlChanged;
   });
   await page.waitForFunction(async () => (await caches.match('/index.html', { ignoreSearch: true }))?.headers.has('Content-Security-Policy'));
@@ -198,6 +410,9 @@ async function checkExistingApp(page, context) {
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
   await page.getByText('Synced', { exact: true }).waitFor();
   assert.ok(requests.oauth === 1 && requests.exchange === 1 && requests.gate && requests.stream);
+  await page.goto(origin + '/#/statements');
+  await page.locator('.phase-home').waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Choose a bank statement' }).count(), 0);
   const workerHeader = await page.evaluate(async () => {
     const cache = await caches.open((await caches.keys()).find(key => key.startsWith('workbox-precache')));
     const keys = await cache.keys();
@@ -206,11 +421,7 @@ async function checkExistingApp(page, context) {
   });
   assert.equal(workerHeader, policy);
 
-  await page.goto(origin + '/#/automation');
-  const scan = page.locator('input[type=file][accept*="image/png"]').first();
-  await scan.setInputFiles(fileURLToPath(new URL('./fixtures/synthetic-receipt.png', import.meta.url)));
-  await page.waitForFunction(() => [...document.querySelectorAll('input')].some(input => input.value === '48.50'), null, { timeout: 45000 });
-  assert.equal(requests.model, 1, 'Scan should use the existing model URL on a cold start');
+  await checkOCR(page);
 
   offline = true;
   await context.setOffline(true);
@@ -236,11 +447,7 @@ async function checkExistingApp(page, context) {
   assert.equal((await upload).status(), 204);
   await page.waitForTimeout(250);
   assert.equal(requests.uploads, 1);
-  const violations = await page.evaluate(() => window.cspViolations);
-  // Zod checks whether it can use JIT compilation, then falls back to its interpreter.
-  assert.ok(violations.length <= 1 && violations.every(([directive, url, source]) =>
-    directive === 'script-src' && url === 'eval' && /^\/assets\/schemas-[\w-]+\.js$/.test(new URL(source).pathname)),
-  JSON.stringify(violations));
+  assert.deepEqual(await page.evaluate(() => window.cspViolations), []);
   await page.evaluate(() => {
     const inlineScript = document.createElement('script');
     inlineScript.textContent = 'window.unapprovedInlineRan = true';

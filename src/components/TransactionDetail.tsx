@@ -64,6 +64,7 @@ export default function TransactionDetail({ group, onClose }: { group: LogicalPo
         <Dialog.Content className="phase-dialog">
           <div className="phase-header"><Dialog.Title className="phase-grow">{group.title}</Dialog.Title><Dialog.Close aria-label="Close details" className="phase-icon-button"><X size={19} /></Dialog.Close></div>
           <Dialog.Description className="phase-muted">{group.type} · {localDate(new Date(row.occurred_at))}</Dialog.Description>
+          {fields['stmt-name'] && !!text && text !== group.title && <p className="phase-muted">{text}</p>}
           <p className="phase-money text-xl">{formatCurrency(group.amount, currency)}</p>
           {group.legs.map(leg => <div className="phase-between phase-list-line" key={leg.id}>
             <span>{[leg.account_name ?? (group.id.startsWith('planning:') ? 'Personal share' : 'Account'), leg.category_name, leg.friend].filter(Boolean).join(' · ')}</span>

@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { HandCoins } from 'lucide-react';
 import { useAccounts, useCategories, useDebts } from '../lib/hooks/queries';
 import { parseMinorUnits } from '../lib/ledger';
 import { recordFriendPaid, refreshLedger, repayFriend } from '../lib/transactions';
@@ -56,10 +57,10 @@ export default function FriendPayments() {
   }
 
   if (masked) return null;
-  return <section className="phase-card">
-    <h2>Record a friend payment</h2>
-    <div className="phase-actions"><button type="button" className="phase-chip" disabled={busy} onClick={() => open('paid')}>A friend paid my share</button>
-      {!!outstanding.length && <button type="button" className="phase-chip" disabled={busy} onClick={() => open('repay')}>Repay a friend</button>}</div>
+  return <section className="phase-card friend-payment-card">
+    <div className="friend-card-heading"><span className="ledger-heading-icon"><HandCoins size={18} aria-hidden="true" /></span><h2>Record a friend payment</h2></div>
+    <div className="phase-actions"><button type="button" className="phase-chip" aria-pressed={mode === 'paid'} disabled={busy} onClick={() => { if (mode !== 'paid') open('paid'); }}>A friend paid my share</button>
+      {!!outstanding.length && <button type="button" className="phase-chip" aria-pressed={mode === 'repay'} disabled={busy} onClick={() => { if (mode !== 'repay') open('repay'); }}>Repay a friend</button>}</div>
     {mode && <form className="phase-form-grid mt-3" onSubmit={event => void submit(event)}>
       {mode === 'paid' ? <>
         <label>Friend<input className="phase-field" required maxLength={80} value={name} onChange={event => setName(event.target.value)} /></label>

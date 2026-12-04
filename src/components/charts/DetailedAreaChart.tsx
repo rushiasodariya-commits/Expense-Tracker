@@ -78,7 +78,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
               <svg width={width} height={height} className="overflow-visible">
                 <Group left={margin.left} top={margin.top}>
                   {/* Grids */}
-                  <GridRows scale={yScale} width={xMax} stroke="#1F2937" strokeOpacity={0.3} />
+                  <GridRows scale={yScale} width={xMax} stroke="var(--color-p-outline)" strokeOpacity={0.72} />
                   
                   {/* Y Axis */}
                   <AxisLeft 
@@ -87,7 +87,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                     stroke="transparent"
                     tickStroke="transparent"
                     tickLabelProps={() => ({
-                      fill: '#9CA3AF',
+                      fill: 'var(--color-p-text-sub)',
                       fontSize: 10,
                       textAnchor: 'end',
                       dy: '0.33em',
@@ -193,7 +193,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                                   cy={cy}
                                   r={isHovered ? 4 : 3}
                                   fill={color}
-                                  stroke="#0d0d1a"
+                                  stroke="var(--color-p-surface)"
                                   strokeWidth={1.5}
                                   style={{ transition: 'r 0.2s ease' }}
                                 />
@@ -206,7 +206,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                                       height={pillH}
                                       rx={6}
                                       ry={6}
-                                      fill="rgba(15,15,25,0.88)"
+                                      fill="var(--color-p-surface)"
                                       stroke={color}
                                       strokeWidth={1}
                                     />
@@ -215,7 +215,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                                       y={py + pillH / 2}
                                       textAnchor="middle"
                                       dominantBaseline="middle"
-                                      fill="#f0eeff"
+                                      fill="var(--color-p-text)"
                                       fontSize={10}
                                       fontWeight="700"
                                     >
@@ -243,7 +243,7 @@ export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: s
                       const isFirst = index === 0;
                       const isLast = index === ticks.length - 1;
                       return {
-                        fill: '#9CA3AF',
+                        fill: 'var(--color-p-text-sub)',
                         fontSize: 10,
                         textAnchor: isFirst ? 'start' : isLast ? 'end' : 'middle',
                         dx: isFirst ? '-0.5em' : isLast ? '0.5em' : '0',

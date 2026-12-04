@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { CircleUserRound, List, Plus, UsersRound } from 'lucide-react';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
 import { localDate, parseMinorUnits } from '../lib/ledger';
 import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
@@ -119,9 +120,10 @@ export default function FriendWorkspace() {
     .reduce((sum, row) => sum + memberAmount(ownerNet(row.entry), id), 0) ?? 0;
   const shareText = person && !masked ? entries.map(row =>
     localDate(new Date(row.occurred_at)) + ' · ' + row.entry.title + ' · ' + formatCurrency(memberAmount(ownerNet(row.entry), person), currency, true)).join('\n') : '';
-  return <section className="phase-section">
-    <div className="phase-card">
-      <h2>Friends ledger</h2>
+  return <section className="phase-section friend-workspace">
+    <div className="friend-ledger-column">
+    <div className="phase-card friend-directory">
+      <div className="friend-card-heading"><span className="ledger-heading-icon"><UsersRound size={18} aria-hidden="true" /></span><h2>Friends ledger</h2></div>
       <form className="phase-actions" onSubmit={e => {
         e.preventDefault();
         void action.run(async () => { await saveFriend(owner, editing || crypto.randomUUID(), name); setName(''); setEditing(''); }, 'Friend saved.');
@@ -129,14 +131,16 @@ export default function FriendWorkspace() {
         <input className="phase-field" required maxLength={80} placeholder="Display name" aria-label="Friend name" value={name} onChange={e => setName(e.target.value)} />
         <button className="phase-chip" disabled={action.busy}>{editing ? 'Save friend name' : 'Add friend'}</button>
         {editing && <button type="button" className="phase-chip" onClick={() => { setName(''); setEditing(''); }}>Cancel rename</button>}
-        {!!friends.length && <button type="button" disabled={masked || bill} className="phase-chip" onClick={() => setBill(true)}>New shared expense</button>}
       </form>
+      {!!friends.length && <button type="button" disabled={masked || bill} className="phase-chip ledger-accent-button mt-3" onClick={() => setBill(true)}><Plus size={16} aria-hidden="true" /> New shared expense</button>}
       {ledger.isError && <p role="alert">Could not load the ledger.</p>}
-      {ledger.data?.balances.filter(row => !row.id.startsWith('legacy:')).map(row => <div className="phase-between phase-list-line flex-wrap" key={row.id}>
-        <span className="phase-grow">{row.person}<span className="phase-muted block">{!masked && (row.outstanding > 0 ? 'Owes you ' : row.outstanding < 0 ? 'You owe ' : 'Settled ')}{formatCurrency(Math.abs(row.outstanding), currency, true)}
+      {ledger.isPending && <p role="status" className="phase-muted mt-2">Loading friends ledger…</p>}
+      {ledger.data?.balances.filter(row => !row.id.startsWith('legacy:')).map(row => <div className="friend-balance-row" key={row.id}>
+        <span className="friend-person-icon" aria-hidden="true"><CircleUserRound size={17} /></span>
+        <span className="phase-grow">{row.person}<span className="phase-muted block">{!masked && (row.outstanding > 0 ? 'Owes you ' : row.outstanding < 0 ? 'You owe ' : 'Settled ')}{masked ? '••••' : formatCurrency(Math.abs(row.outstanding), currency, true)}
           {!!row.legacy && ' · Includes a linked legacy balance'}</span></span>
-        <button className="phase-chip" onClick={() => { setEditing(row.id); setName(row.person); }}>Rename</button>
-        {!!settleBalance(row.id) && !masked && <button className="phase-chip" onClick={() => { operationId.current = crypto.randomUUID(); setSettle(row.id); setPayment(''); setDay(localDate()); }}>Settle</button>}
+        <div className="friend-row-actions"><button className="phase-chip" onClick={() => { setEditing(row.id); setName(row.person); }}>Rename</button>
+          {!!settleBalance(row.id) && !masked && <button className="phase-chip" onClick={() => { operationId.current = crypto.randomUUID(); setSettle(row.id); setPayment(''); setDay(localDate()); }}>Settle</button>}</div>
       </div>)}
     </div>
     {bill && !masked && <SharedBillForm owner={owner} friends={friends} events={events} close={saved => { setBill(false); if (saved) action.setStatus('Shared expense recorded.'); }} />}
@@ -170,8 +174,9 @@ export default function FriendWorkspace() {
         }}><option value="">Leave unlinked</option>{friends.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select>
       </label>)}
     </details>}
-    <div className="phase-card">
-      <h2>Shared activity</h2>
+    </div>
+    <div className="phase-card friend-activity">
+      <div className="friend-card-heading"><span className="ledger-heading-icon"><List size={18} aria-hidden="true" /></span><h2>Shared activity</h2></div>
       <div className="phase-form-grid mt-2">
         <label>Friend<select className="phase-field" value={person} onChange={e => { setPerson(e.target.value); setShare(false); }}>
           <option value="">All friends</option>{friends.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>

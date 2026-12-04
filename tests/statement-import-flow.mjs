@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import * as xlsx from 'xlsx';
 
 function fixturePdf() {
@@ -60,12 +61,7 @@ export async function checkStatementImport({ call, js, until, click, button, roo
     await click('Review transactions');
     await visible('Accounting preview');
   };
-  const statement = 'Date,Description,Debit,Credit,Reference\n' +
-    '15/01/2020,BookMyShow Synthetic Tickets,1454.70,,QA202001001\n' +
-    '16/01/2020,Fixed Deposit,50000.00,,QA202001002\n' +
-    '17/01/2020,Fixture Botanical Corner,10.00,,QA202001003\n' +
-    '17/01/2020,Fixture Botanical Corner,12.00,,QA202001004\n' +
-    '18/02/2020,Riya reimbursement,,484.90,QA202001005\n';
+  const statement = await readFile(new URL('./fixtures/synthetic-statement.csv', import.meta.url));
 
   await call('Page.navigate', { url: root + '#/statements' });
   await visible('Choose a bank statement');
@@ -76,7 +72,7 @@ export async function checkStatementImport({ call, js, until, click, button, roo
     ['Date', 'Narration', 'Debit'], ['2020-03-12', 'Synthetic workbook transit', 27.15],
   ]), 'Synthetic');
   for (const extension of ['xls', 'xlsx']) {
-    await upload(xlsx.write(book, { type: 'buffer', bookType: extension }), 'synthetic-statement.' + extension);
+    await upload(xlsx.write(book, { type: 'buffer', bookType: extension }), 'synthetic-statement.' + (extension === 'xls' ? 'xlsx' : 'xls'));
     await visible('1 valid transaction found.');
   }
   await upload(fixturePdf(), 'synthetic-statement.pdf');
@@ -97,6 +93,11 @@ export async function checkStatementImport({ call, js, until, click, button, roo
   await visible('Accounting preview');
   assert.match(await js(row('generic fixture') + '.textContent'), /2020-05-04/);
   await preview(statement, 5);
+  assert.ok(await js("document.documentElement.scrollWidth <= innerWidth"));
+  await size(1440);
+  await until("getComputedStyle(document.querySelector('.statement-accounting')).position === 'sticky'");
+  assert.ok(await js("document.documentElement.scrollWidth <= innerWidth"));
+  await size(390);
   await open('bookmyshow');
   await choice('Treatment', 'expense', row('bookmyshow'));
   await choice('Category', 'fun', row('bookmyshow'));
@@ -120,13 +121,35 @@ export async function checkStatementImport({ call, js, until, click, button, roo
   assert.equal(await js(button('Import 0 transactions') + '.disabled'), true);
 
   await navigate('/statements?view=inbox', 'Fixture Botanical Corner');
-  await js("document.querySelector('.statement-review details summary').click()");
+  await click('Recurring merchants (2)');
+  await until("document.querySelector('.statement-merchant-group')?.innerText.includes('2 debits')");
+  await click('Choose category and review rows');
   await choice('Expense category', 'food');
   await click('Apply to matching debits');
   await visible('Prepared 2 expense reviews.');
   await click('Confirm staged expense reviews');
   await visible('Saved 2 expense reviews.');
   await visible('Your transaction inbox is clear.');
+
+  await click('Import');
+  await preview(await readFile(new URL('./fixtures/synthetic-review-refinement.csv', import.meta.url)), 4);
+  await open('bookmyshow');
+  await choice('Treatment', 'expense', row('bookmyshow'));
+  await open('dinner');
+  await choice('Treatment', 'expense', row('dinner'));
+  const quickLink = name => `[...(${row(name)}).querySelectorAll('.statement-link-option')].find(button => button.textContent.includes('Confirm link'))`;
+  await open('sia');
+  await until(`Boolean(${quickLink('sia')})`);
+  await js(quickLink('sia') + '.click()');
+  await open('kai');
+  await choice('Treatment', 'reimbursement', row('kai'));
+  const netIs = value => `[...document.querySelectorAll('.statement-metrics dt')].find(element => element.textContent === 'Net expenses')?.nextElementSibling.textContent === ${JSON.stringify(value)}`;
+  await until(netIs('₹1,967.19'));
+  assert.equal(await js(button('Import 4 transactions') + '.disabled'), true);
+  const approximate = `[...(${row('kai')}).querySelectorAll('.statement-link-option')].find(button => button.textContent.includes('1/3 split'))`;
+  await until(`Boolean(${approximate})`);
+  await js(approximate + '.click()');
+  await until(netIs('₹1,486.52'));
 
   await click('Import');
   await preview('Date,Description,Debit,Reference\n19/01/2020,Fixture Undo Test,47.15,QA202001006\n', 1);
@@ -146,7 +169,7 @@ export async function checkStatementImport({ call, js, until, click, button, roo
   try {
     for (const width of [360, 430]) {
       await size(width);
-      await call('Page.navigate', { url: root + '#/statements?view=history' });
+      await navigate('/statements?view=history', 'Statement import history');
       await call('Page.reload');
       await visible('5 transactions · 2020-01-15 through 2020-02-18');
       const dimensions = await js(`(() => {
@@ -168,4 +191,63 @@ export async function checkStatementImport({ call, js, until, click, button, roo
     await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   }
   console.log('CSV, XLS, XLSX and PDF opening, generic mapping and validation, cross-month reimbursement, investment accounting, duplicate protection, bulk inbox, undo and offline creation and deep links worked at 360px and 430px.');
+
+  await size(360);
+  await navigate('/accounts', 'Accounts & Settings');
+  await click('Configuration');
+  await visible('Validate Local Schema');
+  await click('Validate Local Schema');
+  await visible('Local database integrity check passed.');
+  assert.ok(await js("document.querySelector('.settings-manager [aria-label=Close]').getBoundingClientRect().height >= 44"));
+  await click('Close');
+  await click('Manage categories');
+  await until("Boolean(document.querySelector('.settings-manager-icons button'))");
+  assert.ok(await js("[...document.querySelectorAll('.settings-manager-icons button')].every(button => button.ariaLabel && button.getBoundingClientRect().width >= 44 && button.getBoundingClientRect().height >= 44)"));
+  await click('Close categories');
+  await click('Add expense');
+  await visible('Quick expense');
+  await click('1');
+  await click('2');
+  assert.equal(await js('document.querySelector(".quick-entry-form output").textContent'), '₹12');
+  await click('Advanced');
+  await visible('New Transaction');
+  assert.equal(await js('Number(document.querySelector("#tx-amount").value)'), 12);
+  assert.ok(await js("document.querySelector('.expense-advanced-sheet [aria-label=Close]').getBoundingClientRect().height >= 44"));
+  await click('Close');
+  await navigate('/history', 'Canteen');
+  const canteen = "[...document.querySelectorAll('.phase-tx')].find(element => element.textContent.includes('Canteen'))";
+  await js(canteen + '.click()');
+  await click('Edit');
+  await visible('Edit Transaction');
+  await until("document.querySelector('#tx-note')?.value === 'Canteen'");
+  assert.equal(await js("document.querySelector('input[name=category_id]:checked')?.value"), 'food');
+  await click('Close');
+
+  await size(320, 640);
+  await click('Add expense');
+  await until("Boolean(document.querySelector('.quick-entry-form'))");
+  assert.ok(await js("document.querySelector('.quick-entry-actions button').getBoundingClientRect().bottom <= innerHeight"));
+  await click('Discard draft');
+  console.log('Settings validation, accessible category controls, clean saved notes and Quick Entry → Advanced handoff passed at 360px, with Save visible at 320×640.');
+
+  await navigate('/statements', 'Choose a bank statement');
+  const fullName = 'Synthetic Floral Market ' + 'Long Merchant Name '.repeat(13) + 'Ltd...';
+  const csvWithName = rows => ['Date,Description,Debit', ...rows.map(([day, address, amount]) => day + ',UPI/' + fullName + '/' + address + ',' + amount)].join('\n');
+  await preview(csvWithName([['2020-02-24', 'branch-a@okaxis', '65.50']]), 1);
+  await until(`(${row('synthetic floral market')})?.querySelector('strong')?.textContent === ${JSON.stringify(fullName)}`);
+  await open('synthetic floral market');
+  await js("[...document.querySelectorAll('summary')].find(el => el.textContent === 'Edit display name').click()");
+  await js(`(() => {
+    const input = document.querySelector('.statement-name-input');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Synthetic Floral Market owner alias');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('.statement-name-input').closest('details').querySelector('input[type=checkbox]').click();
+  })()`);
+  await click('Save display name');
+  await visible('Display name saved for matching payments on this device.');
+  await preview(csvWithName([['2020-02-25', 'branch-a@okaxis', '66.50'], ['2020-02-26', 'branch-b@okaxis', '67.50']]), 2);
+  const displayed = await js("[...document.querySelectorAll('.statement-row-title strong')].map(el => el.textContent)");
+  assert.deepEqual(displayed, ['Synthetic Floral Market owner alias', fullName]);
+  assert.ok(await js('document.documentElement.scrollWidth <= innerWidth'));
+  console.log('Long name wrapping and payment-address-scoped display name recall passed at 320 px.');
 }

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useForm, useWatch } from 'react-hook-form';
+import { useController, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -156,7 +156,9 @@ export default function AddExpenseModal({
     },
   });
 
-  const [txType, isLoan, selectedCategory, watchedAmount] = useWatch({ control, name: ['type', 'is_loan', 'category_id', 'amount'] });
+  const [txType, isLoan, watchedAmount] = useWatch({ control, name: ['type', 'is_loan', 'amount'] });
+  const { field: categoryField } = useController({ control, name: 'category_id', defaultValue: '' });
+  const selectedCategory = categoryField.value;
 
   // ── Split across accounts computed values ───────────────────────────────
   const splitTotal = splitLegs.reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
@@ -344,21 +346,13 @@ export default function AddExpenseModal({
             : null;
           const isActualLoan = !!debtRow;
 
-          let initialNote = editingTx.note || '';
-          if (debtRow?.borrower_name) {
-            const suffix = ` (${debtRow.borrower_name})`;
-            if (initialNote.endsWith(suffix)) {
-              initialNote = initialNote.slice(0, -suffix.length);
-            }
-          }
-
           setMode(editingTx.type as 'expense' | 'income');
           reset({
             amount: editingTx.amount_cents / 100,
             type: editingTx.type,
             account_id: editingTx.account_id,
             category_id: editingTx.category_id || '',
-            note: initialNote,
+            note: formatTransactionNote(editingTx.note, debtRow?.borrower_name),
             merchant: labelledMerchant,
             occurred_at: localDate(new Date(editingTx.occurred_at)),
             is_loan: isActualLoan,
@@ -835,26 +829,27 @@ export default function AddExpenseModal({
     }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet p-6 pb-10 max-h-[92vh] overflow-y-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom duration-300">
+        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet expense-advanced-sheet overflow-y-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom duration-300">
           <Dialog.Description className="sr-only">Log expenses, income, transfers, and shared payments.</Dialog.Description>
 
           {/* Header */}
-          <div className="flex items-center justify-between mb-6">
+          <div className="expense-advanced-heading">
             <Dialog.Title className="text-lg font-bold tracking-tight text-p-text">
               {editingTransactionId ? 'Edit Transaction' : 'New Transaction'}
             </Dialog.Title>
-            <Dialog.Close aria-label="Close" className="icon-btn-hit w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center hover:bg-white/10 transition-colors">
+            <Dialog.Close aria-label="Close" className="phase-icon-button">
               <X size={16} aria-hidden="true" className="text-p-text-sub" />
             </Dialog.Close>
           </div>
 
           {/* Mode tabs — only shown when creating new */}
           {!editingTransactionId && (
-            <div className="flex gap-2 p-1 bg-p-bg rounded-2xl border border-p-outline mb-5">
+            <div className="expense-mode mb-4" role="group" aria-label="Transaction type">
               {(['expense', 'income', 'transfer'] as const).map(m => (
                 <button
                   key={m}
                   type="button"
+                  aria-pressed={mode === m}
                   onClick={() => { setMode(m); if (isSplit) resetSplitState(); }}
                   className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 rounded-xl cursor-pointer text-sm font-semibold transition-all ${
                     mode === m
@@ -878,17 +873,19 @@ export default function AddExpenseModal({
             <form onSubmit={event => void tHandleSubmit(onTransferSubmit)(event)} className="flex flex-col gap-5">
 
               {/* Amount */}
-              <div className="relative">
-                <label htmlFor="transfer-amount" className="sr-only">Amount</label>
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-light text-p-text-dim" aria-hidden="true">{currency}</span>
-                <input
-                  id="transfer-amount"
-                  type="number" inputMode="decimal" step="0.01" placeholder="0.00"
-                  aria-invalid={!!tErrors.amount}
-                  aria-describedby={tErrors.amount ? 'transfer-amount-error' : undefined}
-                  className="w-full bg-p-bg border border-p-outline rounded-2xl py-4 pl-10 pr-4 text-3xl font-bold text-p-text placeholder-p-text-dim outline-none focus:border-p-primary-border focus:shadow-[0_0_0_3px_rgba(196,181,253,0.08)] transition-all disabled:opacity-60"
-                  {...tReg('amount', { valueAsNumber: true })}
-                />
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="transfer-amount" className="expense-note-field">Amount</label>
+                <div className="expense-amount-field">
+                  <span className="text-xl text-p-text-sub" aria-hidden="true">{currency}</span>
+                  <input
+                    id="transfer-amount"
+                    type="number" inputMode="decimal" step="0.01" placeholder="0.00"
+                    aria-invalid={!!tErrors.amount}
+                    aria-describedby={tErrors.amount ? 'transfer-amount-error' : undefined}
+                    className="expense-amount-input text-p-text bg-transparent placeholder-p-text-dim outline-none"
+                    {...tReg('amount', { valueAsNumber: true })}
+                  />
+                </div>
                 {tErrors.amount && <span id="transfer-amount-error" className="text-xs text-p-rose mt-1 block">{tErrors.amount.message?.toString()}</span>}
               </div>
 
@@ -994,7 +991,7 @@ export default function AddExpenseModal({
               {/* Note (read-only) */}
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Note</label>
-                <input type="text" readOnly value={editingTx?.note || ''} className="p-input opacity-60" />
+                <input type="text" readOnly value={readNote(editingTx?.note).text} className="p-input opacity-60" />
               </div>
 
               {/* Date (read-only) */}
@@ -1019,7 +1016,7 @@ export default function AddExpenseModal({
 
               {/* Type toggle shown only when editing */}
               {editingTransactionId && (
-                <div className="flex gap-2 p-1 bg-p-bg rounded-2xl border border-p-outline">
+                <div className="expense-mode" role="group" aria-label="Transaction type">
                   {(['expense', 'income'] as const).map(t => (
                     <label key={t} className={`flex flex-1 items-center justify-center gap-2 py-2.5 rounded-xl cursor-pointer text-sm font-semibold transition-all ${
                       txType === t
@@ -1035,17 +1032,19 @@ export default function AddExpenseModal({
               )}
 
               {/* Amount */}
-              <div className="relative">
-                <label htmlFor="tx-amount" className="sr-only">Amount</label>
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-light text-p-text-dim" aria-hidden="true">{currency}</span>
-                <input
-                  id="tx-amount"
-                  type="number" inputMode="decimal" step="0.01" placeholder="0.00"
-                  aria-invalid={!!errors.amount}
-                  aria-describedby={errors.amount ? 'tx-amount-error' : undefined}
-                  className="w-full bg-p-bg border border-p-outline rounded-2xl py-4 pl-10 pr-4 text-3xl font-bold text-p-text placeholder-p-text-dim outline-none focus:border-p-primary-border focus:shadow-[0_0_0_3px_rgba(196,181,253,0.08)] transition-all"
-                  {...register('amount', { valueAsNumber: true })}
-                />
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="tx-amount" className="expense-note-field">Amount</label>
+                <div className="expense-amount-field">
+                  <span className="text-xl text-p-text-sub" aria-hidden="true">{currency}</span>
+                  <input
+                    id="tx-amount"
+                    type="number" inputMode="decimal" step="0.01" placeholder="0.00"
+                    aria-invalid={!!errors.amount}
+                    aria-describedby={errors.amount ? 'tx-amount-error' : undefined}
+                    className="expense-amount-input text-p-text bg-transparent placeholder-p-text-dim outline-none"
+                    {...register('amount', { valueAsNumber: true })}
+                  />
+                </div>
                 {errors.amount && <span id="tx-amount-error" className="text-xs text-p-rose mt-1 block">{errors.amount.message?.toString()}</span>}
               </div>
 
@@ -1076,7 +1075,7 @@ export default function AddExpenseModal({
                             <option key={a.id} value={a.id}>{a.name}</option>
                           ))}
                         </select>
-                        <div className="flex items-center rounded-2xl bg-p-bg border border-p-outline px-3.5 py-3.5 focus-within:border-p-primary-border focus-within:shadow-[0_0_0_3px_rgba(196,181,253,0.08)] transition-all w-28 flex-shrink-0">
+                        <div className="expense-split-input flex items-center bg-p-bg border border-p-outline flex-shrink-0">
                           <span className="text-sm font-medium text-p-text-dim mr-1.5 select-none shrink-0">{currency}</span>
                           <input
                             type="number"
@@ -1094,7 +1093,7 @@ export default function AddExpenseModal({
                           <button
                             type="button"
                             onClick={() => removeSplitLeg(leg.id)}
-                            className="w-9 h-9 rounded-full bg-p-rose-dim border border-p-rose/20 flex items-center justify-center text-p-rose hover:brightness-110 transition-all flex-shrink-0"
+                            className="phase-icon-button text-p-rose"
                           >
                             <X size={14} />
                           </button>
@@ -1133,10 +1132,10 @@ export default function AddExpenseModal({
               {!editingTransactionId && mode === 'expense' && (
                 <div
                   onClick={toggleSplit}
-                  className="flex items-center gap-3 cursor-pointer"
+                  className="expense-form-toggle flex items-center gap-3 cursor-pointer"
                 >
                   <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all flex-shrink-0 ${isSplit ? 'bg-p-primary border-p-primary' : 'border-p-outline bg-p-bg'}`}>
-                    {isSplit && <span className="text-[#1e1040] text-xs font-bold">✓</span>}
+                    {isSplit && <span className="expense-checkmark text-xs font-bold">✓</span>}
                   </div>
                   <span className="text-sm text-p-text-sub">Split across multiple accounts</span>
                 </div>
@@ -1164,9 +1163,10 @@ export default function AddExpenseModal({
               {categories && categories.length > 0 && (
                 <div className="flex flex-col gap-2">
                   <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Category</label>
-                  <div className="grid grid-cols-5 gap-2">
+                  <div className="grid gap-2 expense-category-tiles">
                     <label className={`flex flex-col items-center gap-1.5 p-2 rounded-2xl cursor-pointer transition-all ${!selectedCategory ? 'bg-p-primary-dim ring-1 ring-p-primary-border' : 'bg-p-bg hover:bg-p-surface-high'}`}>
-                      <input type="radio" value="" className="sr-only" {...register('category_id')} defaultChecked />
+                      <input type="radio" value="" className="sr-only" ref={categoryField.ref} name={categoryField.name}
+                        checked={!selectedCategory} onBlur={categoryField.onBlur} onChange={() => categoryField.onChange('')} />
                       <span className="text-lg">🚫</span>
                       <span className="text-[9px] text-p-text-sub leading-tight text-center">None</span>
                     </label>
@@ -1175,7 +1175,8 @@ export default function AddExpenseModal({
                       const IconEl = getCategoryIcon(c.icon);
                       return (
                         <label key={c.id} className={`flex flex-col items-center gap-1.5 p-2 rounded-2xl cursor-pointer transition-all ${isSelected ? 'bg-p-primary-dim ring-1 ring-p-primary-border' : 'bg-p-bg hover:bg-p-surface-high'}`}>
-                          <input type="radio" value={c.id} className="sr-only" {...register('category_id')} />
+                          <input type="radio" value={c.id} className="sr-only" name={categoryField.name} checked={isSelected}
+                            onBlur={categoryField.onBlur} onChange={() => categoryField.onChange(c.id)} />
                           <div className={`w-8 h-8 rounded-full flex items-center justify-center ${isSelected ? 'text-p-primary' : 'text-p-text-sub'}`}>
                             {IconEl ? <IconEl size={18} /> : <span className="text-base">📦</span>}
                           </div>
@@ -1260,7 +1261,7 @@ export default function AddExpenseModal({
                               onChange={e => updateFriendSplit(friend.id, 'name', e.target.value)}
                               className="p-input flex-1 text-sm py-2.5"
                             />
-                            <div className="flex items-center rounded-2xl bg-p-bg border border-p-outline px-3.5 py-2.5 focus-within:border-p-primary-border focus-within:shadow-[0_0_0_3px_rgba(196,181,253,0.08)] transition-all w-32 flex-shrink-0">
+                            <div className="expense-split-input flex items-center bg-p-bg border border-p-outline flex-shrink-0">
                               <span className="text-sm font-medium text-p-text-dim mr-1.5 select-none shrink-0">
                                 {currency}
                               </span>
@@ -1277,7 +1278,7 @@ export default function AddExpenseModal({
                               <button
                                 type="button"
                                 onClick={() => removeFriendSplit(friend.id)}
-                                className="w-9 h-9 rounded-full bg-p-rose-dim border border-p-rose/20 flex items-center justify-center text-p-rose hover:brightness-110 transition-all flex-shrink-0"
+                                className="phase-icon-button text-p-rose"
                               >
                                 <Trash2 size={14} />
                               </button>
@@ -1339,10 +1340,10 @@ export default function AddExpenseModal({
               {!isSplit && !isSplitWithOthers && (
                 <div 
                   onClick={() => setValue('is_loan', !isLoan)}
-                  className="flex items-center gap-3 cursor-pointer"
+                  className="expense-form-toggle flex items-center gap-3 cursor-pointer"
                 >
                   <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${isLoan ? 'bg-p-primary border-p-primary' : 'border-p-outline bg-p-bg'}`}>
-                    {isLoan && <span className="text-[#1e1040] text-xs font-bold">✓</span>}
+                    {isLoan && <span className="expense-checkmark text-xs font-bold">✓</span>}
                   </div>
                   <span className="text-sm text-p-text-sub">This is a loan / I'll be paid back</span>
                 </div>
@@ -1360,7 +1361,7 @@ export default function AddExpenseModal({
                 <input type="checkbox" checked={keepReceipt} onChange={e => setKeepReceipt(e.target.checked)} /> Keep scanned receipt on this device
               </label>}
               {/* Actions */}
-              <div className="flex gap-3 mt-2">
+              <div className="flex gap-3 mt-2 expense-form-actions">
                 {/* OCR button — hidden when in split mode since the camera icon would clutter the layout */}
                 {!isSplit && (
                   <>

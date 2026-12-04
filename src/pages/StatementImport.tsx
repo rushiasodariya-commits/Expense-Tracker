@@ -12,15 +12,17 @@ import { localDate, readNote } from '../lib/ledger';
 import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import {
   commitStatementBatch, inspectStatementDuplicates, loadStatementDuplicateSources, loadStatementLedger, maxStatementBatchSize, readStatementPosting,
-  summarizeStatementCash, undoStatementBatch, updateStatementPosting, updateStatementPostings,
+  renameStatementPosting, undoStatementBatch, updateStatementPosting, updateStatementPostings,
 } from '../lib/statements/ledger';
+import { sanitizeStatementName } from '../lib/statements/accounting';
+import { statementPartyKey, validateStatementName } from '../lib/statements/displayNames';
 import { addStatementRule, readStatementMemory, writeStatementMemory, type StatementMemory } from '../lib/statements/memory';
 import {
   detectStatementMapping, parseStatement, readStatement, sanitizeStatementDescription, StatementReadError,
   type StatementIssue, type StatementMapping, type StatementRow, type StatementSheet,
 } from '../lib/statements/parser';
-import { createStatementCategorizer, type StatementRelationshipEvidence, type StatementRule } from '../lib/statements/suggestions';
-import { emptyStatementMapping, isLinkedClassification, relationshipKey, statementAmount } from '../lib/statements/review';
+import { createStatementCategorizer, suggestReimbursements, type StatementRelationshipEvidence, type StatementRule } from '../lib/statements/suggestions';
+import { bulkExpenseEligible, emptyStatementMapping, isLinkedClassification, relationshipKey, reviewAccounting, statementAmount } from '../lib/statements/review';
 import { isRefundablePosting, refreshLedger, type Posting } from '../lib/transactions';
 import { useUIStore } from '../stores/useUIStore';
 import './statement-import.css';
@@ -29,6 +31,12 @@ const tabs = [['import', 'Import'], ['inbox', 'Inbox'], ['history', 'Import hist
 const filters = [['all', 'All rows'], ['unresolved', 'Unresolved'], ['categorized', 'Reviewed'], ['possible', 'Possible duplicates'], ['exact', 'Exact duplicates']] as const;
 const defaultDecision: ReviewDecision = { classification: 'unresolved' };
 const pageSize = 24;
+const sections = [
+  ['recognized', 'Suggested expenses'], ['recurring', 'Recurring merchants'], ['credits', 'Reimbursements and refunds'],
+  ['movements', 'Other cash movements'], ['duplicates', 'Duplicate review'], ['unresolved', 'Remaining unresolved'], ['reviewed', 'Reviewed'],
+] as const;
+const isMovement = (hint: string): hint is 'investment' | 'transfer' | 'verification' | 'income' =>
+  ['investment', 'transfer', 'verification', 'income'].includes(hint);
 
 function statementRow(posting: Posting): StatementRow {
   const note = readNote(posting.note);
@@ -79,23 +87,44 @@ function getExistingExpenseTargets(postings: Posting[], owner: string) {
     const row = statementRow(posting);
     return [{
       id: posting.id, ownerId: owner, date: row.date, direction: 'debit', amountMinor: row.amountCents, accountId: posting.account_id,
-      description: row.description, merchant: row.merchant, categoryId: posting.category_id,
+      description: row.description, merchant: row.merchant, displayName: meta?.displayName, categoryId: posting.category_id,
       kind: meta?.classification === 'shared-expense' ? 'shared-expense' : 'expense',
       link: { id: posting.id }, linkedMinor: existingCreditTotals.get(posting.id) ?? 0,
     }];
   });
 }
 
-function getDraftExpenseTargets(included: ReviewItem[], owner: string, accountId: string) {
+function getDraftExpenseTargets(included: ReviewItem[], owner: string, accountId: string, provisional = false) {
   return included.flatMap((expense): LinkTarget[] => {
     const { row, decision, id } = expense;
-    if (row.direction !== 'debit' || (decision.classification !== 'expense' && decision.classification !== 'shared-expense')) return [];
+    const kind = provisional && decision.classification === 'unresolved' &&
+      ['expense', 'unresolved'].includes(expense.suggestion.flowHint) ? 'provisional' : decision.classification;
+    if (row.direction !== 'debit' || !['expense', 'shared-expense', 'provisional'].includes(kind)) return [];
     return [{
       id, ownerId: owner, date: row.date, amountMinor: row.amountCents, direction: 'debit', accountId,
-      linkedMinor: 0, description: row.description, merchant: row.merchant || expense.suggestion.merchantName,
-      categoryId: decision.categoryId, kind: decision.classification, link: { sourceRow: row.sourceRow },
+      linkedMinor: 0, description: row.description, merchant: expense.suggestion.merchantName || row.merchant, displayName: expense.displayName, reference: row.reference,
+      categoryId: decision.categoryId, kind: kind as LinkTarget['kind'], link: { sourceRow: row.sourceRow },
     }];
   });
+}
+
+function getProposals(items: readonly ReviewItem[], targets: readonly LinkTarget[], owner: string, relationships: StatementRelationshipEvidence[],
+  creditAccount: (id: string) => string | null | undefined) {
+  const byId = new Map(targets.map(target => [target.id, target]));
+  const itemsById = new Map(items.map(item => [item.id, item]));
+  const credits = items.filter(item => item.row.direction === 'credit' && effectiveRow(item) && !item.decision.link)
+    .map(item => ({ ...item.row, id: item.id, ownerId: owner, amountMinor: item.row.amountCents, accountId: creditAccount(item.id),
+      kind: item.decision.classification === 'unresolved' ? item.suggestion.flowHint : item.decision.classification }));
+  const result = new Map<string, { target: LinkTarget; evidence: string }[]>();
+  for (const suggestion of suggestReimbursements(credits, targets, { ownerId: owner, relationships, fullCreditOnly: true })) {
+    const target = byId.get(suggestion.expenseId);
+    const credit = itemsById.get(suggestion.creditId);
+    if (!target || !credit || suggestion.amountMinor !== credit.row.amountCents) continue;
+    const list = result.get(credit.id) ?? [];
+    list.push({ target, evidence: suggestion.evidence.join(' · ') });
+    result.set(credit.id, list);
+  }
+  return result;
 }
 
 export default function StatementImport() {
@@ -147,6 +176,7 @@ export default function StatementImport() {
   const [showReviewed, setShowReviewed] = useState(false);
   const searchText = useDeferredValue(search).trim().toLocaleLowerCase();
   const [filter, setFilter] = useState('all');
+  const [section, setSection] = useState('');
   const [merchant, setMerchant] = useState('');
   const [page, setPage] = useState(0);
   const [bulkCategory, setBulkCategory] = useState('');
@@ -164,6 +194,7 @@ export default function StatementImport() {
     account: string;
     postings: Posting[];
     matches?: Awaited<ReturnType<typeof inspectStatementDuplicates>>;
+    partyKeys?: (string | undefined)[];
   }>();
   const duplicatesCurrent = duplicateCheck?.rows === rows && duplicateCheck.account === accountId && duplicateCheck.postings === duplicateSources;
   const matches = duplicatesCurrent ? duplicateCheck?.matches : undefined;
@@ -172,18 +203,24 @@ export default function StatementImport() {
   useEffect(() => {
     if (!reviewing || !accountId || !duplicateSources || masked) return;
     let current = true;
-    void inspectStatementDuplicates(rows, duplicateSources, accountId, owner).then(found => {
-      if (current) setDuplicateCheck({ rows, account: accountId, postings: duplicateSources, matches: found });
+    void Promise.all([inspectStatementDuplicates(rows, duplicateSources, accountId, owner),
+      Promise.all(rows.map(row => statementPartyKey(owner, row.merchantId)))]).then(([found, partyKeys]) => {
+      if (current) setDuplicateCheck({ rows, account: accountId, postings: duplicateSources, matches: found, partyKeys });
     }).catch(() => {
       if (current) setDuplicateCheck({ rows, account: accountId, postings: duplicateSources });
     });
     return () => { current = false; };
   }, [reviewing, accountId, duplicateSources, masked, owner, rows]);
 
+  const partyKeys = duplicatesCurrent ? duplicateCheck.partyKeys : undefined;
   const draftItems = useMemo(() => rows.map((row, index): ReviewItem => {
     const id = `source:${row.sourceRow}`;
-    return { id, row, suggestion: categorize(row), decision: decisions[id] ?? defaultDecision, duplicate: matches?.[index] };
-  }), [categorize, rows, decisions, matches]);
+    const decision = decisions[id] ?? defaultDecision;
+    const partyKey = partyKeys?.[index];
+    const remembered = partyKey ? memory.displayNames?.[partyKey] : undefined;
+    return { id, row, suggestion: categorize(row), decision, duplicate: matches?.[index], partyKey,
+      displayName: decision.displayName ?? remembered ?? (sanitizeStatementName(row.displayMerchant) || undefined) };
+  }), [categorize, rows, decisions, matches, partyKeys, memory.displayNames]);
   const importedItems = useMemo(() => (postings ?? []).flatMap((posting): ReviewItem[] => {
     const meta = readStatementPosting(posting);
     if (!meta) return [];
@@ -191,32 +228,36 @@ export default function StatementImport() {
     if (descriptions[posting.id] !== undefined) row.description = descriptions[posting.id];
     return [{
       id: posting.id, row, suggestion: categorize(row), originalClassification: meta.classification,
+      displayName: meta.displayName || row.merchant || undefined, partyKey: meta.partyKey,
       decision: decisions[posting.id] ?? { classification: meta.classification, categoryId: posting.category_id, link: meta.link ? { id: meta.link } : undefined },
     }];
   }), [postings, categorize, decisions, descriptions]);
   const inboxItems = useMemo(() => importedItems.filter(item => item.originalClassification === 'unresolved'), [importedItems]);
   const items = tab === 'inbox' ? showReviewed ? importedItems : inboxItems : draftItems;
-  const visible = useMemo(() => items.filter(item => {
+  const filteredRows = useMemo(() => items.filter(item => {
     if (merchant && item.suggestion.merchantKey !== merchant) return false;
     if (filter === 'exact' || filter === 'possible') {
       if (item.duplicate?.status !== filter) return false;
     } else if (filter === 'categorized' || filter === 'unresolved') {
       if ((item.decision.classification === 'unresolved') !== (filter === 'unresolved')) return false;
     }
-    return !searchText || `${item.row.date} ${item.suggestion.merchantName} ${item.row.description}`.toLocaleLowerCase().includes(searchText);
+    return !searchText || `${item.row.date} ${item.displayName ?? ''} ${item.suggestion.merchantName} ${item.row.description}`.toLocaleLowerCase().includes(searchText);
   }), [items, filter, merchant, searchText]);
   const groups = useMemo(() => {
-    const values = new Map<string, { label: string; count: number }>();
-    for (const { suggestion } of items) {
+    const values = new Map<string, { label: string; rows: ReviewItem[]; identifiers: Set<string> }>();
+    for (const item of items) {
+      const { suggestion, row } = item;
       if (!suggestion.merchantKey) continue;
-      const group = values.get(suggestion.merchantKey);
-      if (group) group.count++;
-      else values.set(suggestion.merchantKey, { label: suggestion.merchantName || suggestion.merchantKey, count: 1 });
+      const group = values.get(suggestion.merchantKey) ?? { label: item.displayName || suggestion.merchantName || suggestion.merchantKey, rows: [], identifiers: new Set<string>() };
+      group.rows.push(item);
+      if (row.merchantId && !suggestion.identifiableBusiness) group.identifiers.add(row.merchantId);
+      else if (item.partyKey && !suggestion.identifiableBusiness) group.identifiers.add(item.partyKey);
+      values.set(suggestion.merchantKey, group);
     }
-    return [...values].sort((first, second) => second[1].count - first[1].count || first[1].label.localeCompare(second[1].label));
+    return [...values].filter(([, group]) => group.identifiers.size <= 1)
+      .sort((first, second) => second[1].rows.length - first[1].rows.length || first[1].label.localeCompare(second[1].label));
   }, [items]);
   const included = useMemo(() => draftItems.filter(effectiveRow), [draftItems]);
-  const summary = useMemo(() => summarizeStatementCash(included.map(item => ({ row: item.row, classification: item.decision.classification }))), [included]);
   const history = useMemo(() => getImportHistory(postings ?? []), [postings]);
   const postingById = useMemo(() => new Map((postings ?? []).map(posting => [posting.id, posting])), [postings]);
   const relationships = useMemo(() => (postings ?? []).flatMap((credit): StatementRelationshipEvidence[] => {
@@ -228,11 +269,34 @@ export default function StatementImport() {
   }), [postings, postingById, categorize, owner]);
   const existingExpenseTargets = useMemo(() => getExistingExpenseTargets(postings ?? [], owner), [postings, owner]);
   const draftExpenseTargets = getDraftExpenseTargets(included, owner, accountId);
+  const { invalid, reserved, summary } = reviewAccounting(included, [...existingExpenseTargets, ...draftExpenseTargets], accountId);
+  const proposalTargets = tab === 'import' ? [...existingExpenseTargets, ...getDraftExpenseTargets(included, owner, accountId, true)]
+    .map(target => ({ ...target, linkedMinor: target.linkedMinor + (reserved.get(target.id) ?? 0) })) : existingExpenseTargets;
+  const proposals = (tab === 'inbox' || tab === 'import' && !!matches) && !masked ?
+    getProposals(items, proposalTargets, owner, relationships, id => tab === 'import' ? accountId : postingById.get(id)?.account_id) : new Map();
+  const recurringIds = new Set(groups.flatMap(([, group]) => {
+    const members = group.rows.filter(bulkExpenseEligible);
+    return members.length > 1 ? members.map(item => item.id) : [];
+  }));
+  const sectionFor = (item: ReviewItem) => item.duplicate?.status === 'exact' || item.duplicate?.status === 'possible' && !item.decision.allowPossibleDuplicate ? 'duplicates'
+    : item.decision.classification !== 'unresolved' && !invalid.has(item.id) ? 'reviewed'
+    : isLinkedClassification(item.decision.classification) || proposals.has(item.id) ||
+      ['reimbursement', 'refund', 'reversal'].includes(item.suggestion.flowHint) ? 'credits'
+    : isMovement(item.suggestion.flowHint) ? 'movements'
+    : item.suggestion.categoryId && item.suggestion.flowHint === 'expense' ? 'recognized'
+    : recurringIds.has(item.id) ? 'recurring' : 'unresolved';
+  const sectionCounts = new Map<string, number>();
+  for (const item of items) {
+    const bucket = sectionFor(item);
+    sectionCounts.set(bucket, (sectionCounts.get(bucket) ?? 0) + 1);
+  }
+  const visible = section ? filteredRows.filter(item => sectionFor(item) === section) : filteredRows;
 
   function changeView(view: typeof tab) {
     setParams(view === 'import' ? {} : { view });
     setSearch('');
     setFilter('all');
+    setSection('');
     setMerchant('');
     setPage(0);
     setBulkCategory('');
@@ -248,7 +312,7 @@ export default function StatementImport() {
       sourceRow: row.sourceRow, severity: 'error', message: 'The transaction date is after today.',
     }));
     setResult(dateIssues.length ? {
-      rows: validated.rows.filter(row => row.date <= today), issues: [...validated.issues, ...dateIssues],
+      ...validated, rows: validated.rows.filter(row => row.date <= today), issues: [...validated.issues, ...dateIssues],
     } : validated);
   }
 
@@ -304,6 +368,7 @@ export default function StatementImport() {
     setRows(current => current.map(row => row.sourceRow !== changed.sourceRow ? row : {
       ...changed, description,
       merchant: merchantChanged ? '' : changed.merchant,
+      displayMerchant: merchantChanged ? undefined : changed.displayMerchant,
       merchantId: merchantChanged ? undefined : changed.merchantId,
       reference: identityChanged ? undefined : changed.reference,
     }));
@@ -325,10 +390,39 @@ export default function StatementImport() {
     }
   }
 
+  function rename(item: ReviewItem, value: string, forFuture: boolean) {
+    void runAction(async () => {
+      const name = validateStatementName(value);
+      if (tab === 'inbox') {
+        await renameStatementPosting(owner, item.id, name);
+        refresh();
+      } else changeDecision(item.id, { ...item.decision, displayName: name });
+      if (forFuture && item.partyKey && !storeMemory({
+        ...memory, displayNames: { [item.partyKey]: name, ...Object.fromEntries(
+          Object.entries(memory.displayNames ?? {}).filter(([key]) => key !== item.partyKey)) },
+      })) return;
+      setMessage({ text: forFuture && item.partyKey ? 'Display name saved for matching payments on this device.' : 'Display name updated.' });
+    }, 'Could not update the display name. Enter a name without banking identifiers.');
+  }
+
   function remember(items: ReviewItem[]) {
     const history = items.flatMap(({ row, decision, suggestion }) => decision.learn && decision.categoryId && suggestion.merchantKey ?
       [{ ownerId: owner, categoryId: decision.categoryId, merchantKey: suggestion.merchantKey, direction: row.direction, description: row.description.slice(0, 100) }] : []);
-    return !history.length || storeMemory({ ...memory, history: [...history, ...memory.history].slice(0, 500) });
+    if (!history.length) return true;
+    let next = { ...memory, history: [...history, ...memory.history].slice(0, 500) };
+    const preferences = new Map<string, Set<string>>();
+    for (const { decision, row, suggestion } of items) {
+      if (decision.learn !== 'merchant' || !decision.categoryId || row.direction !== 'debit' || !suggestion.merchantKey) continue;
+      const options = preferences.get(suggestion.merchantKey) ?? new Set<string>();
+      options.add(decision.categoryId);
+      preferences.set(suggestion.merchantKey, options);
+    }
+    for (const [merchantKey, options] of preferences) {
+      if (options.size === 1) next = addStatementRule(next, {
+        ownerId: owner, merchantKey, id: crypto.randomUUID(), blocked: false, direction: 'debit', categoryId: [...options][0],
+      });
+    }
+    return storeMemory(next);
   }
 
   function saveRule(item: ReviewItem, blocked: boolean, conditional: boolean) {
@@ -361,7 +455,7 @@ export default function StatementImport() {
     if (tab === 'inbox') return totals;
     for (const item of included) {
       const link = item.decision.link;
-      if (!link || item.id === exclude || !isLinkedClassification(item.decision.classification)) continue;
+      if (!link || item.id === exclude || invalid.has(item.id) || !isLinkedClassification(item.decision.classification)) continue;
       const id = relationshipKey(link);
       totals.set(id, (totals.get(id) ?? 0) + item.row.amountCents);
     }
@@ -379,24 +473,15 @@ export default function StatementImport() {
   }
 
   const refresh = () => void refreshLedger(client).catch(() => {});
-  const allReservations = creditTotalsForDrafts('');
-  const targetsById = new Map([...existingExpenseTargets, ...draftExpenseTargets].map(target => [target.id, target]));
-  const invalidLink = included.some(item => {
-    if (!isLinkedClassification(item.decision.classification)) return false;
-    const link = item.decision.link;
-    const target = targetsById.get(relationshipKey(link));
-    return !target || target.date > item.row.date ||
-      (item.decision.classification !== 'reimbursement' && target.accountId !== accountId) ||
-      target.amountMinor - target.linkedMinor < (allReservations.get(target.id) ?? 0);
-  });
+  const invalidLink = invalid.size > 0;
   const possibleCount = draftItems.filter(item => item.duplicate?.status === 'possible' && !item.decision.allowPossibleDuplicate).length;
   const exactCount = draftItems.filter(item => item.duplicate?.status === 'exact').length;
   const visiblePage = Math.min(page, Math.max(0, Math.ceil(visible.length / pageSize) - 1));
 
   function commit() {
     void runAction(async () => {
-      const saved = await commitStatementBatch({ ownerId: owner, accountId, drafts: draftItems.map(({ row, decision }) => ({
-        row, classification: decision.classification, categoryId: decision.categoryId, link: decision.link,
+      const saved = await commitStatementBatch({ ownerId: owner, accountId, drafts: draftItems.map(({ row, decision, displayName, suggestion }) => ({
+        row: { ...row, merchant: suggestion.merchantName || row.merchant }, displayName, classification: decision.classification, categoryId: decision.categoryId, link: decision.link,
         allowPossibleDuplicate: decision.allowPossibleDuplicate, skip: decision.included === false,
       })) });
       const retained = saved.imported === included.length ? remember(included) : true;
@@ -440,15 +525,14 @@ export default function StatementImport() {
     }, 'The staged reviews could not be saved. Check the selected categories and retry.');
   }
 
-  function bulkApply(highConfidence: boolean) {
-    const selected = visible.filter(item => item.row.direction === 'debit' && item.duplicate?.status !== 'exact' &&
-      item.duplicate?.status !== 'possible' && item.decision.included !== false &&
+  function bulkApply(highConfidence: boolean, source = highConfidence ? items : visible, category = bulkCategory) {
+    const selected = source.filter(item => bulkExpenseEligible(item) &&
       (tab !== 'inbox' || item.originalClassification === 'unresolved') &&
       (!highConfidence || (item.decision.classification === 'unresolved' && item.suggestion.confidence === 'high' &&
         item.suggestion.flowHint === 'expense' && item.suggestion.categoryId)));
     if (!selected.length) { setMessage({ text: 'There are no eligible debit rows in this selection.' }); return; }
     const updated = selected.map(item => ({ ...item, decision: {
-      ...item.decision, classification: 'expense' as const, categoryId: highConfidence ? item.suggestion.categoryId : bulkCategory,
+      ...item.decision, classification: 'expense' as const, categoryId: highConfidence ? item.suggestion.categoryId : category,
       learn: learnBulk, link: undefined,
     } }));
     if (tab === 'inbox') {
@@ -459,14 +543,14 @@ export default function StatementImport() {
   }
 
   return <div className="phase-page statement-page">
-    <header className="phase-between"><div><h1>Statement import</h1><p className="phase-muted">Review bank activity before it reaches your ledger.</p></div>
-      <Link to="/automation" className="phase-link">Payment import</Link></header>
+    <header className="phase-between"><h1>Statement import</h1>
+      <Link to="/automation" className="phase-link statement-back-link">Payment import</Link></header>
     <nav className="statement-tabs" aria-label="Statement workspace">
       {tabs.map(([value, label]) => <button key={value} type="button" disabled={busy || reading} aria-current={tab === value ? 'page' : undefined} onClick={() => changeView(value)}>{label}{value === 'inbox' && inboxItems.length ? ` (${inboxItems.length})` : ''}</button>)}
     </nav>
     {masked ? <p className="phase-card">Show amounts to open statement import and review transactions.</p> : <>
       {message && <p className={`phase-card ${message.error ? 'phase-negative' : ''}`} role={message.error ? 'alert' : 'status'}>{message.text}</p>}
-      {tab === 'import' && !reviewing && <section className="phase-card">
+      {tab === 'import' && !reviewing && <section className="phase-card statement-upload">
         <h2>Choose a bank statement</h2>
         <p className="phase-muted statement-subtext">CSV, XLS, XLSX or a text-based PDF. Your original file stays on this device.</p>
         <label className="phase-chip statement-file"><Upload size={16} aria-hidden="true" /><span>Choose statement</span>
@@ -497,6 +581,7 @@ export default function StatementImport() {
           </details>
           {result && <>
             <p className="statement-subtext" role="status">{result.rows.length ? `${result.rows.length} valid ${result.rows.length === 1 ? 'transaction' : 'transactions'} found.` : 'No valid transactions found. Check the mapping and validate again.'}</p>
+            {!!result.ignored && <p className="phase-muted">{result.ignored} statement metadata rows skipped.</p>}
             <StatementIssues issues={result.issues} />
             {result.rows.length > maxStatementBatchSize && <>
               <p className="statement-attention">Choose a date range containing up to {maxStatementBatchSize} transactions. Import the remaining dates in separate batches.</p>
@@ -540,6 +625,48 @@ export default function StatementImport() {
             {tab === 'import' && (exactCount > 0 || possibleCount > 0) && <p className="statement-attention">
               {exactCount} exact {exactCount === 1 ? 'match' : 'matches'} · {possibleCount} possible {possibleCount === 1 ? 'match' : 'matches'} awaiting confirmation
             </p>}
+            <div className="statement-review-overview">
+              <div className="phase-actions">
+                <button className="phase-chip" type="button" disabled={busy || !items.some(item => bulkExpenseEligible(item) &&
+                  item.suggestion.flowHint === 'expense' && item.suggestion.confidence === 'high' && item.suggestion.categoryId)}
+                  onClick={() => bulkApply(true)}>Apply high-confidence expense suggestions</button>
+                {tab === 'import' && <a className="phase-link" href="#accounting-review" onClick={event => {
+                  event.preventDefault();
+                  document.getElementById('accounting-review')?.focus();
+                }}>Review totals and leave uncertain rows for later</a>}
+              </div>
+              <p className="phase-muted">{items.length} total · {items.filter(item => item.suggestion.categoryId || item.suggestion.flowHint !== 'unresolved' || proposals.has(item.id)).length} with suggestions · {sectionCounts.get('reviewed') ?? 0} reviewed · {items.filter(item => effectiveRow(item) && item.decision.classification === 'unresolved').length} unresolved · {exactCount + possibleCount} duplicate exclusions{invalid.size ? ` · ${invalid.size} incomplete credits` : ''}</p>
+              <div className="phase-actions" aria-label="Review groups">
+                <button className="phase-chip" type="button" aria-pressed={!section} onClick={() => { setSection(''); setMerchant(''); setPage(0); }}>All transactions</button>
+                {sections.filter(([key]) => sectionCounts.has(key)).map(([key, label]) => (
+                  <button className="phase-chip" key={key} type="button" aria-pressed={section === key}
+                    onClick={() => { setSection(key); setMerchant(''); setFilter('all'); setPage(0); }}>{label} ({sectionCounts.get(key)})</button>
+                ))}
+              </div>
+            </div>
+            {!merchant && (!section || section === 'recurring' || section === 'recognized') && groups.some(([, group]) => group.rows.filter(bulkExpenseEligible).length > 1) &&
+              <details className="statement-merchant-groups" open={section === 'recurring' || section === 'recognized' || undefined}>
+                <summary>Review recurring merchant groups</summary>
+                <div className="statement-group-grid">{groups.filter(([, group]) => group.rows.filter(bulkExpenseEligible).length > 1).slice(0, 24).map(([key, group]) => {
+                  const candidates = group.rows.filter(bulkExpenseEligible);
+                  const total = candidates.reduce((sum, { row }) => sum + row.amountCents, 0);
+                  const suggested = new Set(candidates.map(item => item.suggestion.flowHint === 'expense' ? item.suggestion.categoryId : null));
+                  const suggestedId = suggested.size === 1 ? [...suggested][0] : null;
+                  const label = categories.find(category => category.id === suggestedId)?.name;
+                  return <article className="statement-merchant-group" key={key}>
+                    <strong>{group.label}</strong>
+                    <p className="phase-muted">{candidates.length} debits · {statementAmount(total, reviewCurrency)}</p>
+                    <p className="phase-muted">{label ? `${label} suggested · ${candidates.every(item => item.suggestion.confidence === 'high') ? 'High confidence' : 'Review advised'}` : 'Choose a category after reviewing this group.'}</p>
+                    <div className="phase-actions">
+                      {suggestedId && <button className="phase-chip" type="button" disabled={busy}
+                        onClick={() => bulkApply(false, candidates, suggestedId)}>Apply {label}</button>}
+                      <button className="phase-chip" type="button" onClick={() => {
+                        setSection(''); setFilter('all'); setSearch(''); setMerchant(key); setPage(0);
+                      }}>{label ? 'Review rows' : 'Choose category and review rows'}</button>
+                    </div>
+                  </article>;
+                })}</div>
+              </details>}
             <div className="phase-form-grid">
               <label>Search transactions<input className="phase-field" type="search" value={search} maxLength={120} onChange={event => { setSearch(event.target.value); setPage(0); }} /></label>
               <label>Review status<select className="phase-field" value={filter} onChange={event => { setFilter(event.target.value); setPage(0); }}>
@@ -547,17 +674,16 @@ export default function StatementImport() {
               </select></label>
               {!!groups.length && <label>Merchant group<select className="phase-field" value={merchant} onChange={event => { setMerchant(event.target.value); setPage(0); }}>
                 <option value="">All merchants</option>
-                {groups.map(([key, group]) => <option key={key} value={key}>{group.label} ({group.count})</option>)}
+                {groups.map(([key, group]) => <option key={key} value={key}>{group.label} ({group.rows.length})</option>)}
               </select></label>}
             </div>
-            <details className="statement-disclosure">
+            <details className="statement-disclosure statement-bulk-options" open={merchant ? true : undefined}>
               <summary>Bulk categorization</summary>
               <p className="phase-muted">Actions apply to eligible debits in the current search and filters. Review credits and possible duplicates individually.</p>
               <div className="phase-form-grid mt-2"><label>Expense category<CategoryField categories={categories} value={bulkCategory} onChange={setBulkCategory} /></label></div>
               <label className="statement-check"><input type="checkbox" checked={learnBulk} onChange={event => setLearnBulk(event.target.checked)} /> Remember reviewed rows as examples</label>
               <div className="phase-actions">
                 <button className="phase-chip" type="button" disabled={busy || !bulkCategory || !visible.length} onClick={() => bulkApply(false)}>Apply to matching debits</button>
-                <button className="phase-chip" type="button" disabled={busy || !visible.length} onClick={() => bulkApply(true)}>Apply high-confidence expense suggestions</button>
               </div>
             </details>
             {tab === 'inbox' && inboxItems.some(item => item.decision.classification === 'expense' && item.decision.categoryId) && <button
@@ -565,8 +691,9 @@ export default function StatementImport() {
             {!visible.length ? <p className="phase-muted">No transactions match these filters.</p> : <div className="statement-list">
               {visible.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize).map(item => <StatementReviewCard key={item.id} item={item}
                 owner={owner} categories={categories} currency={reviewCurrency} inbox={tab === 'inbox'} busy={busy}
-                getTargets={getTargets} relationships={relationships}
+                getTargets={getTargets} relationships={relationships} proposals={proposals.get(item.id)}
                 onDecision={decision => changeDecision(item.id, decision)} onCorrect={row => correctRow(item, row)}
+                onRename={(name, forFuture) => rename(item, name, forFuture)}
                 onSave={() => saveInbox(item)} onRule={(blocked, conditional) => saveRule(item, blocked, conditional)} />)}
             </div>}
             {visible.length > pageSize && <div className="phase-between">
@@ -576,7 +703,7 @@ export default function StatementImport() {
             </div>}
           </>}
       </section>}
-      {tab === 'import' && reviewing && matches && <section className="phase-card">
+      {tab === 'import' && reviewing && matches && <section id="accounting-review" tabIndex={-1} className="phase-card statement-accounting">
         <h2>Accounting preview</h2>
         <p className="phase-muted statement-subtext">Amounts include {included.length} of {draftItems.length} valid rows. Unresolved rows affect cash flow and stay out of spending and income.</p>
         <dl className="statement-metrics">
@@ -586,8 +713,12 @@ export default function StatementImport() {
             ['Savings and investments in', summary.savingsInvestmentIn], ['Savings and investments out', summary.savingsInvestmentOut],
           ] as [string, number][]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{statementAmount(value, reviewCurrency)}</dd></div>)}
         </dl>
-        {!!summary.unresolved && <p className="statement-attention">{included.filter(item => item.decision.classification === 'unresolved').length} unresolved entries will be available in Inbox.</p>}
+        {included.some(item => item.decision.classification === 'unresolved') && <p className="statement-attention">{included.filter(item => item.decision.classification === 'unresolved').length} unresolved entries will be available in Inbox.</p>}
         {invalidLink && <p className="phase-negative" role="alert">Select an eligible expense with enough unallocated value for each refund, reimbursement or reversal.</p>}
+        {invalidLink && <button className="phase-chip" type="button" disabled={busy} onClick={() => setDecisions(current => ({
+          ...current, ...Object.fromEntries(included.filter(item => invalid.has(item.id)).map(item => [item.id,
+            { ...item.decision, classification: 'unresolved', categoryId: undefined, link: undefined }])),
+        }))}>Leave incomplete credits for Inbox</button>}
         <button type="button" className="phase-save" disabled={busy || ledger.isError || !included.length || invalidLink} onClick={commit}>
           {busy ? 'Saving import…' : `Import ${included.length} ${included.length === 1 ? 'transaction' : 'transactions'}`}
         </button>

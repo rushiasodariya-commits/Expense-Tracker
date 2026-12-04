@@ -121,7 +121,7 @@ try {
   await until("document.querySelector('.phase-total')?.textContent.includes('₹')");
   const balancePaise = "Math.round(Number((document.querySelector('.phase-total')?.textContent ?? '').replace(/[^0-9.-]/g, '')) * 100)";
   const startingBalance = await js(balancePaise);
-  assert.equal(await js("getComputedStyle(document.querySelector('.phase-hero')).backgroundColor"), 'rgb(25, 44, 41)');
+  assert.equal(await js("getComputedStyle(document.querySelector('.phase-hero')).backgroundColor"), 'rgb(24, 53, 45)');
   await save('dashboard-390-dark');
   await click('Hide amounts');
   assert.equal(await js("document.querySelector('.phase-total').textContent"), '••••');

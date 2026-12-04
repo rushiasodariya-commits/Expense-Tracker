@@ -1,18 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
 const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
-const pglite = process.argv[2]
-  ? new URL(pathToFileURL(resolve(process.argv[2]) + '/'))
-  : ['../.multiuser-qa/', '../../../.multiuser-qa/']
-      .map(path => new URL(path + 'node_modules/@electric-sql/pglite/dist/', import.meta.url))
-      .find(path => existsSync(new URL('index.js', path)));
-if (!pglite) throw new Error('Pass the local @electric-sql/pglite dist directory as the first argument.');
-const { PGlite } = await import(new URL('index.js', pglite));
-const { pgcrypto } = await import(new URL('contrib/pgcrypto.js', pglite));
 const database = new PGlite({ extensions: { pgcrypto } });
 
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');

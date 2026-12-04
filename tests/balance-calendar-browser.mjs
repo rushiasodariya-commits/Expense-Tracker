@@ -61,7 +61,7 @@ try {
     assert.equal(await page.getByRole('button', { name: /^(show|hide) amounts$/i }).count(), 0);
     await assertFits(page);
     await page.getByRole('link', { name: 'View account balances' }).click();
-    await page.getByRole('heading', { name: /^Accounts/ }).waitFor();
+    await page.getByRole('heading', { name: 'Accounts', exact: true }).waitFor();
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' }).click();
     await balance.waitFor();
 

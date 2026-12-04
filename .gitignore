@@ -12,6 +12,8 @@ dist
 dist-ssr
 dist-demo
 dev-dist
+netlify-publish/
+.netlify/
 .phase1-*/
 .phase2-*/
 .phase3-*/
@@ -30,12 +32,24 @@ dev-dist
 *.sqlite*
 *.db
 *.zip
+*.bundle
 *.tar.gz
 *.pem
 *.key
 coverage/
 test-results/
 playwright-report/
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.pdf
+*.ofx
+*.qfx
+!tests/fixtures/synthetic-*.csv
+!tests/fixtures/synthetic-*.tsv
+!tests/fixtures/synthetic-*.xlsx
+!tests/fixtures/synthetic-*.pdf
 
 # Editor directories and files
 .vscode/*

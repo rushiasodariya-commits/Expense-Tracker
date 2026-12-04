@@ -96,13 +96,13 @@ async function checkWorkbookArchive(bytes: ArrayBuffer) {
   }
 }
 
-export async function readSpreadsheetStatement(bytes: ArrayBuffer, extension: 'xls' | 'xlsx'): Promise<StatementSheet[]> {
+export async function readSpreadsheetStatement(bytes: ArrayBuffer, _filenameExtension: 'xls' | 'xlsx'): Promise<StatementSheet[]> {
   const signature = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 8));
   const ole = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
   const matches = (prefix: number[]) => signature.length >= prefix.length && prefix.every((byte, index) => signature[index] === byte);
   const classic = matches(ole) || matches([0x09, 0x08]) || matches([0x09, 0x04]) || matches([0x09, 0x02]) || matches([0x09, 0x00]);
-  if (extension === 'xlsx' && matches([0x50, 0x4b, 0x03, 0x04]) && bytes.byteLength >= 22) await checkWorkbookArchive(bytes);
-  else if (extension !== 'xls' || !classic) throw new StatementReadError('The spreadsheet format does not match the file extension. Export it as CSV if it is protected.');
+  if (matches([0x50, 0x4b, 0x03, 0x04]) && bytes.byteLength >= 22) await checkWorkbookArchive(bytes);
+  else if (!classic) throw new StatementReadError('No supported Excel workbook was found. Export this statement as CSV or an unprotected Excel workbook.');
   const xlsx = await import('xlsx');
   let workbook: ReturnType<typeof xlsx.read>;
   try {

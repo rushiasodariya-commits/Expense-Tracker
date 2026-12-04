@@ -108,7 +108,8 @@ export function groupPostings(rows: HistoryRow[]) {
       const metadata = readNote(row.note).fields;
       return row.friend || row.has_refund || metadata.refund || metadata['write-off'] || metadata.reconcile || metadata.subscription || metadata['saving-transfer'] || metadata['stmt-batch'];
     });
-    return { id, legs, representative, amount, type, editable, title: readNote(representative.note).text || type };
+    return { id, legs, representative, amount, type, editable,
+      title: (fields['stmt-batch'] && fields['stmt-name']?.[0]) || readNote(representative.note).text || type };
   });
 }
 

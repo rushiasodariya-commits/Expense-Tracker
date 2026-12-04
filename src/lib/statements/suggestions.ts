@@ -1,9 +1,9 @@
 import { validDay } from '../automation';
-import { categoryNames, statementMerchants, transactionDescriptions } from './dictionary';
+import { categoryNames, merchantTrades, statementMerchants, transactionDescriptions } from './dictionary';
 
 type Direction = 'debit' | 'credit';
 type CategoryName = keyof typeof categoryNames;
-type FlowHint = 'expense' | 'income' | 'refund' | 'reversal' | 'transfer' | 'investment' | 'verification' | 'unresolved';
+type FlowHint = 'expense' | 'income' | 'refund' | 'reversal' | 'reimbursement' | 'transfer' | 'investment' | 'verification' | 'unresolved';
 
 export interface StatementSuggestionRow {
   description: string;
@@ -49,6 +49,8 @@ export interface StatementCategorySuggestion {
   merchantKey: string;
   merchantName: string;
   flowHint: FlowHint;
+  categoryLabel?: string;
+  identifiableBusiness?: boolean;
 }
 
 const normalize = (value: string) => value.slice(0, 2048).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
@@ -61,7 +63,7 @@ const aliases = statementMerchants.flatMap(merchant => merchant.aliases.map(alia
 const exactAlias = new Map(aliases.map(({ alias, merchant }) => [alias, merchant]));
 const vpaPattern = /\b([a-z0-9][a-z0-9._-]{1,63})@([a-z][a-z0-9]{1,31})\b/i;
 const railPattern = /\b(?:upi|imps|neft|rtgs|p2p)\b/;
-const genericNarration = new Set('upi imps neft rtgs p2p pos ach nach ecs inb ecom card atm chq cheque cash debit credit dr cr payment pay sent to from transfer received unknown misc transaction purchase withdrawal deposit auth'.split(' '));
+const genericNarration = new Set('upi imps neft rtgs p2p p2m pos ach nach ecs inb ecom card atm chq cheque cash debit credit dr cr payment pay sent to from transfer received unknown misc transaction purchase withdrawal deposit auth autopay'.split(' '));
 const narrationPrefix = /^(?:(?:upi|imps|neft|rtgs|p2p|pos|ach|nach|ecs|inb|ecom|card|debit|credit|dr|cr|payment|pay|sent|to|from|transfer|received|purchase)\s+)+/;
 
 function selectNamedMerchant(narration: string) {
@@ -95,9 +97,10 @@ function rowContext(row: StatementSuggestionRow) {
   // Generic narrations and personal handles are useful for grouping only when they preserve an identity.
   const upiName = source.match(/\bUPI\s*[/-]\s*(?:(?:DR|CR)\s*[/-]\s*)?\d{6,25}\s*[/-]\s*([\p{L}][\p{L}\p{N}. &'’]{1,75})(?=[/-]|$)/iu)?.[1] ?? '';
   const posName = source.match(/^(?:pos|ecom|card purchase)\s*[:/*-]\s*([\p{L}][\p{L}\p{N}. &'’]{1,75})(?=[/*-]|$)/iu)?.[1] ?? '';
-  const segments = source.split(/\s*[/|;]\s*/, 8);
+  const segments = source.split(/\s*[/|;]\s*|(?<=\b(?:UPI|POS|P2M|P2P|AUTOPAY))\s*-\s*|\s*-\s*(?=[*x•]{3,})/iu, 12);
   const structuredName = segments.length > 1 ? segments.find(part => !part.includes('@') && counterpartKey(part)) : undefined;
-  const descriptor = suppliedKey ? supplied : upiName || posName || structuredName || '';
+  const descriptor = (structuredName || upiName || posName || (suppliedKey ? supplied : '') || source)
+    .replace(/(?:\s|-)*[*•x]{3,}.*$/iu, '').replace(/\s*-\s*(?:payment|debit|credit)\s*$/iu, '').trim();
   const descriptorKey = counterpartKey(descriptor).replace(narrationPrefix, '');
   const vpaMerchant = vpa && exactAlias.get(merchantIdentity(vpa[1]));
   const rail = railPattern.test(`${narration} ${normalize(row.method ?? '')}`);
@@ -107,13 +110,21 @@ function rowContext(row: StatementSuggestionRow) {
     && segments.some(part => exactAlias.get(merchantIdentity(part)) === mentioned);
   const dictionary = processorMerchant ? mentioned : explicit ?? vpaMerchant
     ?? (!rail && (!descriptorKey || descriptorKey === narration.replace(narrationPrefix, '')) ? mentioned : undefined);
-  const key = dictionary ? merchantIdentity(dictionary.name) : descriptorKey || counterpartKey(plainCounterpart);
-  const name = dictionary?.name ?? (descriptorKey ? descriptor.trim().slice(0, 120) : key ? plainCounterpart.trim().slice(0, 120) : '');
+  const key = dictionary ? merchantIdentity(dictionary.name) :
+    structuredName || suppliedKey || upiName || posName ? descriptorKey : counterpartKey(plainCounterpart);
+  const display = descriptor === descriptor.toUpperCase()
+    ? descriptor.toLocaleLowerCase('en-IN').replace(/(^|[\s-])\p{L}/gu, letter => letter.toLocaleUpperCase('en-IN'))
+    : descriptor;
+  const name = dictionary?.name ?? (descriptorKey ? display.slice(0, 72) : '');
   const weakAlias = !!dictionary && dictionary === vpaMerchant && dictionary !== explicit && dictionary !== mentioned;
   const personToPerson = /\bp2p\b/.test(narration) || ((!dictionary?.category || weakAlias) && rail);
   const memo = merchantMemo(source);
   const identity = counterpartKey(plainCounterpart || upiName || descriptor || counterpart || vpa?.[0] || '');
-  return { key, name, memo, narration, dictionary, personToPerson, identity };
+  const trades = descriptorKey && !dictionary?.intermediary && !/\bp2p\b|\b(?:for|roommate|my share)\b/.test(narration)
+    ? merchantTrades.filter(([, matcher]) => matcher.test(descriptorKey)).map(([category]) => category) : [];
+  return { key, name, memo, narration, dictionary, personToPerson, identity, trades,
+    legacyKey: suppliedKey.replace(narrationPrefix, ''),
+    structured: !!structuredName || /\b(?:pos|p2m)\b/.test(narration) };
 }
 
 function flowHint(row: StatementSuggestionRow, context: ReturnType<typeof rowContext>, category?: CategoryName): FlowHint {
@@ -122,10 +133,11 @@ function flowHint(row: StatementSuggestionRow, context: ReturnType<typeof rowCon
   if (/\b(?:reversal|reversed|chargeback)\b/.test(narration)) return 'reversal';
   if (row.direction === 'credit' && /\b(?:refund|refunded)\b/.test(narration)) return 'refund';
   if (/\b(?:own account transfer|self transfer|transfer to self|transfer to my account|savings transfer|transfer to savings|transfer from savings|credit card payment|cc bill payment)\b/.test(narration)) return 'transfer';
-  if (/\b(?:fixed deposit|fd (?:booking|maturity|redemption)|mutual fund|systematic investment plan|sip installment|investment withdrawal|investment transfer)\b/.test(narration)) return 'investment';
+  if (/\b(?:fixed deposit|fd (?:creation|booking|maturity|redemption|renewal|sweep)|mutual funds?|systematic investment plan|sip installment|investment (?:purchase|withdrawal|transfer|redemption))\b/.test(narration)) return 'investment';
+  if (row.direction === 'credit' && /\b(?:salary credit|payroll credit|payroll deposit|interest credit|interest paid|sb interest|savings interest)\b/.test(narration)) return 'income';
+  if (row.direction === 'credit' && /\b(?:reimbursement|reimburse|reimbursed|my share|bill split)\b/.test(narration)) return 'reimbursement';
   if (/\b(?:reimburs(?:e|ement|ed)|settlement|repay(?:ment|ing)?|borrow(?:ed|ing)?|lent|loan|gift|split bill)\b/.test(narration)) return 'unresolved';
-  if (personToPerson || context.dictionary?.intermediary) return 'unresolved';
-  if (row.direction === 'credit' && /\b(?:salary credit|payroll credit|payroll deposit|interest credit|interest paid)\b/.test(narration)) return 'income';
+  if ((personToPerson && !context.trades.length) || context.dictionary?.intermediary) return 'unresolved';
   if (row.direction === 'debit' && (context.dictionary?.category || category)) return 'expense';
   return 'unresolved';
 }
@@ -167,38 +179,44 @@ export function createStatementCategorizer(input: StatementCategoryInput) {
     const { key, name, narration, dictionary } = context;
     const clues = [...new Set(transactionDescriptions.filter(([, matcher]) => matcher.test(narration)).map(([category]) => category))];
     const described = clues.length === 1 ? clues[0] : undefined;
-    const hint = flowHint(row, context, described);
-    const response = (reason: string, categoryId: string | null = null, confidence: StatementCategorySuggestion['confidence'] = 'unresolved'): StatementCategorySuggestion =>
-      ({ categoryId, confidence, reason, merchantKey: key, merchantName: name, flowHint: hint });
+    const trade = context.trades.length === 1 ? context.trades[0] : undefined;
+    const hint = flowHint(row, context, described ?? trade);
+    const identifiableBusiness = Boolean(dictionary && !dictionary.intermediary || trade);
+    const response = (reason: string, categoryId: string | null = null, confidence: StatementCategorySuggestion['confidence'] = 'unresolved',
+      categoryLabel?: string, treatment = hint): StatementCategorySuggestion =>
+      ({ categoryId, confidence, reason, merchantKey: key, merchantName: name, flowHint: treatment, categoryLabel, identifiableBusiness });
 
-    const eligibleRules = (rules.get(key) ?? []).filter(rule => (!rule.direction || rule.direction === row.direction)
+    const savedFor = <T,>(map: Map<string, T[]>) => map.get(key) ?? map.get(context.legacyKey) ?? [];
+    const eligibleRules = savedFor(rules).filter(rule => (!rule.direction || rule.direction === row.direction)
       && (!rule.descriptionContains || hasPhrase(narration, normalize(rule.descriptionContains))));
     if (eligibleRules.some(rule => rule.blocked)) return response('You disabled suggestions that match this merchant rule.');
     const specificity = (rule: StatementRule) => Number(!!rule.direction) + 2 * Number(!!rule.descriptionContains);
     const best = Math.max(0, ...eligibleRules.map(specificity));
     const ruleIds = [...new Set(eligibleRules.filter(rule => specificity(rule) === best).map(rule => rule.categoryId))];
     if (ruleIds.length > 1) return response('Several of your rules match. Choose the category for this transaction.');
-    if (ruleIds[0]) return response('Matches your saved merchant rule.', ruleIds[0], 'high');
-
     if (hint !== 'expense' && hint !== 'unresolved') return response('Review the cash movement and its accounting treatment.');
+    if (ruleIds[0]) return response('Matches your saved merchant rule.', ruleIds[0], 'high', undefined, row.direction === 'debit' ? 'expense' : hint);
     if (row.direction !== 'debit') return response('Review this credit before assigning its accounting treatment.');
-    const confirmations = (history.get(key) ?? []).filter(entry => !entry.direction || entry.direction === row.direction);
+    const confirmations = savedFor(history).filter(entry => !entry.direction || entry.direction === row.direction);
     const memoMatches = confirmations.filter(entry => hasPhrase(context.memo, entry.memo));
     const decisions = memoMatches.length ? memoMatches : confirmations;
     const confirmedCategories = [...new Set(decisions.map(entry => entry.categoryId))];
     if (confirmedCategories.length > 1) return response('Your past confirmations use different categories for this merchant.');
     if (confirmedCategories[0]) return response('Based on your previously confirmed transactions.', confirmedCategories[0], 'review');
 
-    if (clues.length > 1 || (described && dictionary?.category && described !== dictionary.category)) {
+    if (clues.length > 1 || context.trades.length > 1 || (described && (dictionary?.category ?? trade) && described !== (dictionary?.category ?? trade))) {
       return response('The merchant and description suggest more than one category.');
     }
-    const family = described ?? dictionary?.category;
+    const family = described ?? dictionary?.category ?? trade;
     if (!family) return response(dictionary ? 'The merchant has several possible spending purposes.' : 'Merchant or transaction purpose needs review.');
     const categoryId = resolveCategory(family);
-    if (!categoryId) return response('No single matching category is available in your ledger.');
-    if (context.personToPerson) return response('The description suggests this category. Confirm the payment purpose.', categoryId, 'review');
-    return response(described ? 'Recognizable wording in the statement.' : 'Recognized merchant or merchant alias.',
-      categoryId, dictionary?.category && !described ? 'high' : 'review');
+    const label = categoryNames[family][0];
+    if (!categoryId) return response('No matching category is available in your ledger. Choose an existing category or leave this unresolved.', null, 'review', label);
+    const high = !described && (Boolean(dictionary?.category) && !context.personToPerson ||
+      Boolean(trade && context.structured && !['education', 'utilities'].includes(trade)));
+    return response(dictionary?.category ? 'Recognized merchant or merchant alias.' : trade ?
+      'The named payee identifies a specific trade.' : 'Recognizable wording in the statement.',
+    categoryId, high ? 'high' : 'review', label);
   };
 }
 
@@ -212,6 +230,7 @@ export interface StatementReimbursementCandidate extends StatementSuggestionRow 
   date: string;
   amountMinor: number;
   linkedMinor?: number;
+  accountId?: string | null;
   categoryId?: string | null;
   kind?: string | null;
 }
@@ -263,7 +282,7 @@ function splitLabel(credit: number, expense: number) {
   for (const [numerator, denominator] of ratios) {
     const exactMinor = Math.floor(expense / denominator) * numerator
       + Math.round((expense % denominator) * numerator / denominator);
-    if (Math.abs(credit - exactMinor) <= Math.min(100, Math.floor(exactMinor / 100))) {
+    if (Math.abs(credit - exactMinor) <= Math.min(500, Math.floor(exactMinor / 100))) {
       return `Close to a ${numerator}/${denominator} split of the original expense.`;
     }
   }
@@ -272,10 +291,10 @@ function splitLabel(credit: number, expense: number) {
 export function suggestReimbursements(
   credits: readonly StatementReimbursementCandidate[],
   expenses: readonly StatementReimbursementCandidate[],
-  input: { ownerId: string; relationships?: readonly StatementRelationshipEvidence[] },
+  input: { ownerId: string; relationships?: readonly StatementRelationshipEvidence[]; fullCreditOnly?: boolean },
 ): StatementReimbursementSuggestion[] {
   const prepared = expenses.filter(row => row.ownerId === input.ownerId && row.direction === 'debit'
-    && (!row.kind || row.kind === 'expense' || row.kind === 'shared-expense'))
+    && (!row.kind || row.kind === 'expense' || row.kind === 'shared-expense' || row.kind === 'provisional'))
     .map(candidate).filter(entry => entry !== undefined).sort((a, b) => a.day - b.day);
   const relationships = new Map<string, StatementRelationshipEvidence[]>();
   for (const row of input.relationships ?? []) {
@@ -303,6 +322,8 @@ export function suggestReimbursements(
     const seenExpenses = new Set<string>();
     for (let index = lowerBound(prepared, credit.day - 60); index < prepared.length && prepared[index].day <= credit.day; index++) {
       const expense = prepared[index];
+      if (input.fullCreditOnly && credit.remaining > expense.remaining) continue;
+      if (isRefund && row.accountId !== undefined && expense.row.accountId !== undefined && row.accountId !== expense.row.accountId) continue;
       if (expense.row.id === row.id || seenExpenses.has(expense.row.id)) continue;
       seenExpenses.add(expense.row.id);
       const days = credit.day - expense.day;
@@ -319,6 +340,7 @@ export function suggestReimbursements(
       const approximate = difference <= Math.min(500, Math.floor(expense.remaining / 50));
       const split = splitLabel(credit.remaining, expense.row.amountMinor);
       const corroborated = sameMerchant || referenceMatch || !!knownRelationship || namedPurpose;
+      if (expense.row.kind === 'provisional' && !explicit && !corroborated) continue;
       if (credit.remaining > expense.remaining && (split || days > 35) && !corroborated) continue;
       const match = difference === 0 ? 'exact' : approximate ? 'approximate' : split ? 'split' : 'context';
       if ((match === 'context' && !corroborated) || (match === 'approximate' && !explicit && !corroborated && days > 14)) continue;
