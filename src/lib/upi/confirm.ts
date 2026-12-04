@@ -78,6 +78,7 @@ export async function paymentDuplicates(owner: string, payment: InboxPayment, ac
     'SELECT * FROM transactions WHERE user_id=? AND account_id=? AND amount_cents=? AND abs(julianday(occurred_at)-julianday(?))<=31',
     [owner, account, amount, date]);
   return rows.flatMap<DuplicateCandidate>(row => {
+    if (row.id === payment.posting_id && payment.classification === 'unresolved') return [];
     if (statementDirection(row.type) !== (flow === 'incoming' ? 'credit' : 'debit')) return [];
     const { fields, text } = readNote(row.note);
     const exact = refs.some(token => fields['payment-ref']?.includes(token) || fields['stmt-token']?.includes(token));

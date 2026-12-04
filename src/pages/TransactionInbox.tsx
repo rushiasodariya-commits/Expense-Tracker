@@ -33,7 +33,7 @@ function initialReview(payment: InboxPayment, suggested: Suggestion): ReviewDraf
   return {
     requestId: crypto.randomUUID(), classification: suggested.classification ?? '',
     direction: payment.direction === 'incoming' ? 'incoming' : 'outgoing',
-    amount: minorText(payment.amount_cents), party: payment.party ?? '', account: suggested.account, otherAccount: '',
+    amount: minorText(payment.booked_amount_cents ?? payment.amount_cents), party: payment.party ?? '', account: suggested.account, otherAccount: '',
     category: suggested.category, date: payment.occurred_on ?? localDate(detected),
     time: payment.occurred_at ? timeOfDay.format(new Date(payment.occurred_at)) : '',
     note: '', friend: suggested.friend, debt: suggested.debt, original: '', shares: [], shareMode: 'equal',
@@ -46,7 +46,7 @@ function RecordSelect({ label, value, onChange, rows, empty = 'Choose one' }: {
 }) {
   return <label className="upi-field">
     <span>{label}</span>
-    <select className="phase-field" value={value} onChange={event => onChange(event.target.value)}>
+    <select className="phase-field" aria-label={label} value={value} onChange={event => onChange(event.target.value)}>
       <option value="">{empty}</option>
       {rows.map(row => <option key={row.id} value={row.id}>{row.name || 'Unnamed'}</option>)}
     </select>
@@ -168,6 +168,9 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
           <Dialog.Close className="phase-icon-button" aria-label="Close review" disabled={busy}><X size={19} /></Dialog.Close>
         </header>
         <Dialog.Description className="phase-muted">{paymentStatusLabels[payment.payment_status]} · {payment.sources.map(source => names[source] ?? 'Android').join(', ')}</Dialog.Description>
+        {payment.posting_id && payment.classification === 'unresolved' && <p className="phase-muted">
+          The debit is already recorded. Confirming updates its classification and keeps the original bank movement.
+        </p>}
         <form onSubmit={submit} className="grid gap-3">
           <fieldset disabled={busy} className="grid gap-3">
             <RecordSelect label="Direction" value={directionChosen ? draft.direction : ''} onChange={value => {
@@ -266,7 +269,8 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
               <p className="phase-negative">{exact ? 'Matching transaction reference in the ledger' : 'Possible duplicate in the ledger'}</p>
               {!reversal && <RecordSelect label="Link to an existing entry" value={draft.existing}
                 onChange={existing => update({ existing, distinct: false })}
-                rows={matches.map(row => ({ id: row.id, name: (row.text || 'Ledger entry') + ' · ' + displayTime.format(new Date(row.date)) }))}
+                rows={matches.filter(row => !exact || row.exact).map(row =>
+                  ({ id: row.id, name: (row.text || 'Ledger entry') + ' · ' + displayTime.format(new Date(row.date)) }))}
                 empty="Choose a ledger entry" />}
               {!exact && !draft.existing && <label className="flex gap-2">
                 <input type="checkbox" checked={draft.distinct} onChange={event => update({ distinct: event.target.checked })} />
@@ -404,7 +408,8 @@ export default function TransactionInbox() {
       {selectedBulk.length > 30 && <p className="phase-muted">Select up to 30 payments per confirmation.</p>}
     </div>
     {current && <PaymentSheet key={current.id + ':' + current.version} owner={owner} payment={current} suggested={suggest(current)} accounts={accounts}
-      categories={categories} ledger={ledger} postings={data.data?.postings ?? []} previous={prior.data ?? []}
+      categories={categories} ledger={ledger} postings={data.data?.postings ?? []}
+      previous={[...(prior.data ?? []), ...rows.filter(row => row.posting_id && !prior.data?.some(old => old.id === row.id))]}
       onSaved={saved} onClose={() => setSelected(null)} />}
   </div>;
 }

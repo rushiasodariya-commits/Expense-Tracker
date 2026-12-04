@@ -65,6 +65,7 @@ declare
   counterpart public.transactions%rowtype;
   row_data jsonb;
   ledger_id uuid;
+  provisional_id uuid;
   request_id uuid;
   bank_account uuid;
   category uuid;
@@ -133,6 +134,7 @@ begin
     loan := nullif(request->'debt_change','null'::jsonb);
     corrections := (request->>'neutralize_id')::uuid;
     ledger_id := null;
+    provisional_id := null;
     counterpart := null;
     original := null;
     outcome := 'confirmed';
@@ -160,8 +162,18 @@ begin
     end if;
     if jsonb_array_length(requests)>1 and (payment.payment_status<>'successful' or payment.kind<>'payment'
       or movement not in ('expense','income','cashback') or payment.amount_cents is distinct from amount
-      or payment.direction<>review_direction or payment.confidence<70 or payment.party is null or allow_possible or requested_ledger is not null) then
+      or payment.direction<>review_direction or payment.confidence<70 or payment.party is null or allow_possible
+      or requested_ledger is not null or payment.posting_id is not null) then
       raise exception 'This payment needs individual review';
+    end if;
+    if payment.posting_id is not null then
+      if payment.kind<>'payment' or payment.classification is distinct from 'unresolved' or review_direction<>'outgoing'
+        or payment.account_id is distinct from bank_account or payment.booked_amount_cents is distinct from amount
+        or not exists (select 1 from public.transactions t where t.user_id=owner_id and t.id=payment.posting_id
+          and t.account_id=bank_account and t.amount_cents=amount and t.type='expense' and t.note like '%[reconcile:%') then
+        raise exception 'The original bank adjustment changed' using errcode='40001';
+      end if;
+      provisional_id := payment.posting_id;
     end if;
 
     refs := array[]::text[];
@@ -178,12 +190,19 @@ begin
         strpos(coalesce(t.note,''),'[payment-ref:' || token || ']')>0 or
         strpos(coalesce(t.note,''),'[stmt-token:' || token || ']')>0) as exact) evidence
       where t.user_id=owner_id and t.account_id=bank_account and t.amount_cents=amount
+        and t.id is distinct from provisional_id
         and (t.type in ('income','transfer_in'))=(review_direction='incoming')
         and abs(extract(epoch from t.occurred_at-occurred))<=2678400
         and (evidence.exact or (abs(extract(epoch from t.occurred_at-occurred))<=129600
           and (cardinality(refs)=0 or coalesce(t.note,'') !~ '\[(payment-ref|stmt-token):')));
     if movement='reversal' and (cardinality(duplicate_ids)>0 or requested_ledger is not null) then
       raise exception 'Reconcile the recorded credit from the original ledger' using errcode='23505';
+    end if;
+    if provisional_id is not null and (cardinality(duplicate_ids)>0 or requested_ledger is not null) then
+      raise exception 'Reconcile the additional bank movement first' using errcode='23505';
+    end if;
+    if requested_ledger is not null and cardinality(duplicate_ids)>0 and not requested_ledger=any(duplicate_ids) then
+      raise exception 'Choose a ledger entry with the matching reference' using errcode='23505';
     end if;
     if requested_ledger is not null and not (requested_ledger=any(coalesce(duplicate_ids,array[]::uuid[]))
       or requested_ledger=any(coalesce(possible_ids,array[]::uuid[]))) then
@@ -208,7 +227,7 @@ begin
       end if;
       if movement='reversal' then
         select * into original from public.upi_payments p where p.user_id=owner_id
-          and p.id=(request->>'source_payment_id')::uuid and p.review_status='confirmed' and p.kind='payment'
+          and p.id=(request->>'source_payment_id')::uuid and p.kind='payment'
           and p.account_id=bank_account and p.booked_amount_cents=amount and p.posting_id is not null
           and p.payment_status<>'reversed' and p.id<>payment.id;
         if not found or (payment.related_payment_id is not null and payment.related_payment_id<>original.id) then
@@ -315,7 +334,7 @@ begin
             (posting.category_id is not null or posting.note not like '%[reconcile:%') then
             raise exception 'A reversal or unresolved debit requires an adjustment';
           end if;
-          ledger_id := posting.id;
+          ledger_id := coalesce(provisional_id,posting.id);
         elsif posting.account_id is null then
           personal_count := personal_count+1;
           debit_or_credit := 0;
@@ -335,8 +354,13 @@ begin
             raise exception 'The transfer legs do not reconcile';
           end if;
         end if;
-        insert into public.transactions(id,user_id,amount_cents,type,occurred_at,account_id,category_id,debt_id,note,created_at)
-          values (posting.id,owner_id,posting.amount_cents,posting.type,occurred,posting.account_id,posting.category_id,debt_id,posting.note,now());
+        if provisional_id is not null and posting.account_id=bank_account then
+          update public.transactions t set type=posting.type,occurred_at=occurred,category_id=posting.category_id,
+            debt_id=posting.debt_id,note=posting.note where t.user_id=owner_id and t.id=provisional_id;
+        else
+          insert into public.transactions(id,user_id,amount_cents,type,occurred_at,account_id,category_id,debt_id,note,created_at)
+            values (posting.id,owner_id,posting.amount_cents,posting.type,occurred,posting.account_id,posting.category_id,debt_id,posting.note,now());
+        end if;
       end loop;
       if main_count<>1 or personal_count>1 or other_count is distinct from
         (case when movement='transfer' or movement='reversal' and original.classification='transfer' then 1 else 0 end)

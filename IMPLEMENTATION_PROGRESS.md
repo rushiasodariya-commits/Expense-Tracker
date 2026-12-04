@@ -6,10 +6,10 @@ Updated 4 December 2026. Development branch is `feature/android-upi-inbox`. The 
 
 | Block | Status |
 | --- | --- |
-| 1. Baseline and Android | Baseline audited. Capacitor project, bundled web assets, encrypted native Google PKCE storage and Android preview workflow are in the checkout. Google sign-in on a handset still needs verification. |
+| 1. Baseline and Android | Android preview and release candidate compiled. Native unit tests and Android lint passed. Google sign-in on a handset still needs verification. |
 | 2. Capture and Inbox | App allow-list, opt-in controls, encrypted local queue, payment-status transitions, and web and Android inbox are implemented. PostgreSQL fixtures passed capture replay, owner isolation and out-of-order reversal cases. |
-| 3. Classification and sync | The shared ledger handles explicit review, paise allocation, settlements, refunds, adjustments, transfer legs and duplicate checks. PostgreSQL fixtures passed atomic repeat confirmation, statement deduplication, manual share accounting and reversal correction. Additional regressions are in progress. |
-| 4. Release | Android SDK and Gradle are installed. APK compilation and web release verification are in progress. No Android-capable release or UPI migrations have been deployed. |
+| 3. Classification and sync | PostgreSQL fixtures validate repeat confirmation, statement deduplication, paise allocation, settlement, late reversal, provisional debit reclassification, partial refunds, transfers and loan recovery. |
+| 4. Release | Signed Android APKs and checksums are in the ignored `android-artifacts/` directory. Local release verification passed lint, TypeScript, 127 Vitest tests, PostgreSQL rehearsals and the npm audit. Browser release checks and remote CI are recorded below as they complete. |
 
 The verified React checkout uses Supabase Google PKCE, owner-specific PowerSync SQLite stores, an atomic ledger upload RPC, separate shared cash and personal postings, loan and refund workflows, and statement identity metadata. The current dashboard uses `src/design-system.css`, and the Netlify build keeps the established PWA cache and storage scope.
 
@@ -17,9 +17,17 @@ The native app has a separate application ID and wraps the same React sources. I
 
 The baseline passed lint, TypeScript, 116 unit tests, the fresh and in-place PostgreSQL rehearsals, and the statement integrity suite. The synthetic Netlify fixture build resolved 110 offline resources. The npm audit passed after pinning the Capacitor CLI's tar dependency to a patched version.
 
-Migrations 00011 and 00012 add an owner-scoped inbox, replay IDs, authenticated review endpoints and atomic confirmation of existing ledger records. A downloadable APK, end-to-end staging OAuth, and production validation remain pending. The production Android callback needs a Supabase redirect allow-list entry.
+Migrations 00011 and 00012 add an owner-scoped inbox, replay IDs, authenticated review endpoints and atomic confirmation of existing ledger records. Production still runs `b270f7a`. Owner-authorized Supabase access is required for the hosted migration rehearsal, production changes and exact Android OAuth callback. Physical-device capture, permission revocation and background behavior await a handset.
 
-Resume from the last commit on this branch. Run the unit and PostgreSQL tests, the release browser fixture, and the Android workflow. The Android compile uses Java 21, Gradle 8.14.3, SDK 36 and build-tools 35.0.0 and 36.0.0. Verify the APK signature and package identity before distributing.
+The last feature checkpoints are `1256d7f` for Android and `6b54c4d` for the inbox and ledger. The subsequent release checkpoint adds late-debit correction, regression fixtures, signing and the [Android release runbook](docs/ANDROID_UPI_RELEASE.md). The release signer uses the Windows account’s encrypted signing store. Signature, package and version checks passed, along with 10 Android parser tests.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `Expense-Tracker-2.0.0-release-candidate.apk` | `fb8ddd6865676f438d8241d09f6d035f1bc6b13ada0fee695f35503264c98930` |
+| `Expense-Tracker-2.0.0-preview.apk` | `9251c8d22bfae4fe855de0df72f9d1269a9fd8fc2663ff09f233fda92bff5ae0` |
+| Release signer certificate | `52c68231681f1147529e9d4c268a254f464d3752beb84376d49d043cb9cf18a0` |
+
+Next release steps are to verify the draft PR and Netlify preview, run the hosted backend rehearsal, then confirm Android Google sign-in and the physical-device checklist. The tested native toolchain is Java 21, Gradle 8.14.3, SDK 36 and Build Tools 35.0.0 and 36.0.0. Keep the production label and APK distribution pending until those checks pass.
 
 ## Previous release history
 

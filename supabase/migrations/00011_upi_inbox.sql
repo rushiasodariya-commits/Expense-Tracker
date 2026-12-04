@@ -98,7 +98,8 @@ begin
         and p.reference=coalesce(reversal.original_reference,reversal.reference)
         and (p.amount_cents=reversal.amount_cents or p.booked_amount_cents=reversal.amount_cents)
         and (p.account_suffix is null or reversal.account_suffix is null or p.account_suffix=reversal.account_suffix)
-        and p.review_status<>'dismissed' and p.last_posted_at<=reversal.last_posted_at+interval '10 minutes'
+        and (p.review_status<>'dismissed' or p.posting_id is not null)
+        and p.last_posted_at<=reversal.last_posted_at+interval '10 minutes'
         and p.last_posted_at>=reversal.last_posted_at-interval '30 days'
         and not exists (select 1 from public.upi_payments linked
           where linked.user_id=owner_id and linked.kind='reversal' and linked.related_payment_id=p.id);
@@ -264,7 +265,11 @@ begin
         occurred_on=coalesce(p.occurred_on,occurred_day), occurred_at=coalesce(p.occurred_at,occurred_time),
         first_detected_at=least(p.first_detected_at,detected), last_posted_at=greatest(p.last_posted_at,posted),
         debit_observed=debit, decision_status=last_status, decision_at=last_decision, temporary_until=expiry,
-        review_status=case when p.review_status='later' and p.payment_status<>status then 'unreviewed' else p.review_status end,
+        review_status=case
+          when p.review_status='later' and p.payment_status<>status then 'unreviewed'
+          when p.review_status='confirmed' and p.classification='unresolved'
+            and p.payment_status='debited_unresolved' and status='successful' then 'unreviewed'
+          else p.review_status end,
         version=p.version+1
       where p.id=row_id and p.user_id=owner_id;
     end if;

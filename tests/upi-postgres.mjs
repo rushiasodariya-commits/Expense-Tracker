@@ -184,5 +184,63 @@ export async function exerciseUpi({ database, read, as, asRole, single, upload, 
   await push([updated]);
   assert.equal(await as(alice, tx => single(tx, 'select review_status as value from upi_payments where id=$1', [updateRow.id])), 'dismissed');
   assert.equal(await balance(bank), 105_000);
-  console.log('Passed PostgreSQL UPI lifecycle, replay, owner isolation, atomic confirmation, statement deduplication, exact split, settlement, and reversal checks.');
+
+  const bankDebit = event('121212121220', { source: sourceB, status: 'debited_unresolved', debit: true, amount_cents: 777 });
+  await push([bankDebit]);
+  const adjustment = plan(await payment(bankDebit.reference), 'unresolved', { verified: true });
+  adjustment.postings[0].note += tag('reconcile', 'unresolved debit');
+  await review([adjustment]);
+  assert.equal(await balance(bank), 104_223);
+  assert.equal(await categorySpend(), 35_000);
+  await push([event(bankDebit.reference, { amount_cents: 777 })]);
+  const resolved = await payment(bankDebit.reference);
+  assert.equal(resolved.review_status, 'unreviewed');
+  assert.equal(resolved.payment_status, 'successful');
+  await review([plan(resolved, 'expense')]);
+  assert.equal((await payment(bankDebit.reference)).posting_id, adjustment.request_id);
+  assert.equal(await balance(bank), 104_223);
+  assert.equal(await categorySpend(), 35_777);
+
+  for (const amount of [222, 555, 1]) {
+    const refund = event(String(121212121230 + amount), { kind: 'refund', status: 'refunded', direction: 'incoming', amount_cents: amount });
+    await push([refund]);
+    const draft = plan(await payment(refund.reference, { kind: 'refund', direction: 'incoming' }), 'refund', { category_id: food });
+    draft.postings[0].category_id = food;
+    draft.postings[0].note += tag('refund', adjustment.request_id);
+    if (amount === 1) await assert.rejects(review([draft]), /remaining refundable amount/);
+    else await review([draft]);
+  }
+  assert.equal(await balance(bank), 105_000);
+  assert.equal(await categorySpend(), 35_000);
+
+  const transferOut = event('121212121240', { amount_cents: 2_500 });
+  const transferIn = event(transferOut.reference, { direction: 'incoming', amount_cents: 2_500 });
+  await push([transferIn, transferOut]);
+  const transfer = plan(await payment(transferOut.reference), 'transfer');
+  transfer.postings[0].type = 'transfer_out';
+  transfer.postings[0].note += tag('transfer', transfer.request_id);
+  transfer.postings.push({ id: randomUUID(), type: 'transfer_in', amount_cents: 2_500, account_id: wallet,
+    note: 'Synthetic transfer ' + tag('transfer', transfer.request_id) });
+  await review([transfer]);
+  assert.equal(await balance(bank), 102_500);
+  assert.equal(await balance(wallet), 202_500);
+  assert.equal((await payment(transferIn.reference, { direction: 'incoming' })).posting_id, transfer.postings[1].id);
+
+  const loan = event('121212121241', { amount_cents: 9_500 });
+  await push([loan]);
+  const loanPlan = plan(await payment(loan.reference), 'lent');
+  const debt = randomUUID();
+  loanPlan.debt_change = { id: debt, name: 'Synthetic Borrower', remaining: 9_500, friend_id: friends[0] };
+  loanPlan.postings[0].debt_id = debt;
+  await review([loanPlan]);
+  const recovery = event('121212121242', { amount_cents: 5_000, direction: 'incoming' });
+  await push([recovery]);
+  const recoveryPlan = plan(await payment(recovery.reference, { direction: 'incoming' }), 'loan-in');
+  recoveryPlan.debt_change = { id: debt, expected: 9_500, remaining: 4_500 };
+  recoveryPlan.postings[0].debt_id = debt;
+  await review([recoveryPlan]);
+  assert.equal(await balance(bank), 98_000);
+  assert.equal(await as(alice, tx => single(tx, 'select balance_remaining_cents::int as value from debts where id=$1', [debt])), 4_500);
+  assert.equal(await categorySpend(), 35_000);
+  console.log('Passed PostgreSQL UPI lifecycle, replay, owner isolation, atomic confirmation, statement deduplication, exact split, settlement, reversal, pending-debit reclassification, partial refunds, transfer and loan checks.');
 }

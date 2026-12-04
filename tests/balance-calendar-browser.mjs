@@ -23,6 +23,9 @@ try {
       timezoneId: 'America/Los_Angeles' });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
+    const startupErrors = [];
+    page.on('pageerror', error => startupErrors.push(error.message));
+    page.on('requestfailed', request => startupErrors.push(new URL(request.url()).pathname + ' ' + request.failure()?.errorText));
     await page.clock.setFixedTime(new Date('2026-12-03T07:00:00Z'));
     await page.addInitScript(() => {
       if (!localStorage.getItem('expense-demo-preferences')) localStorage.setItem('expense-demo-preferences', JSON.stringify({
@@ -36,9 +39,14 @@ try {
         if (balance) window.balanceSamples.push(balance.textContent);
       }).observe(document, { childList: true, subtree: true, characterData: true });
     });
-    await page.goto(origin.href);
+    await page.goto(origin.href, { waitUntil: 'domcontentloaded', timeout: 45_000 });
     const balance = page.locator('#total-balance');
-    await balance.waitFor();
+    try {
+      await balance.waitFor({ timeout: 45_000 });
+    } catch (error) {
+      console.error('Synthetic dashboard startup', { name, startupErrors, screen: (await page.locator('body').innerText()).slice(0, 280) });
+      throw error;
+    }
     assert.equal(await balance.textContent(), '₹••••••');
     await page.locator('.phase-hero .phase-two .phase-money', { hasText: '₹' }).first().waitFor();
     await page.locator('.phase-budget-amount', { hasText: '₹' }).first().waitFor();

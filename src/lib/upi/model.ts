@@ -80,7 +80,7 @@ export function needsAttention(payment: InboxPayment, now = Date.now()) {
 
 export const canBulkReview = (payment: InboxPayment) => needsAttention(payment) && payment.kind === 'payment' &&
   payment.payment_status === 'successful' && payment.amount_cents !== null && payment.direction !== 'unknown' &&
-  !!payment.party && payment.confidence >= 70;
+  !payment.posting_id && !!payment.party && payment.confidence >= 70;
 
 export function inboxShares(total: number, friends: { person: string; value: string }[], mode: 'equal' | 'individual') {
   if (!friends.length || friends.length > 25 || friends.some(row => !row.person || row.person === SELF) ||

@@ -27,7 +27,8 @@ export function suggestPayment(payment: InboxPayment, input: {
   const maskedAccounts = payment.sources.map(source => payment.account_suffix && input.mappings[source + '/' + payment.account_suffix])
     .filter(Boolean) as string[];
   const defaults = payment.sources.map(source => input.mappings[source]).filter(Boolean);
-  const account = available(unique(maskedAccounts.length ? maskedAccounts : defaults)) ||
+  const account = available(payment.posting_id ? payment.account_id : '') ||
+    available(unique(maskedAccounts.length ? maskedAccounts : defaults)) ||
     available(unique(matching.map(item => item.account_id).filter(Boolean)));
   const allowed = optionsFor(payment, payment.direction);
   const direct = allowed.length === 1 ? allowed[0] : undefined;
