@@ -61,9 +61,15 @@ if (inplace) {
 }
 if (inplace || preview) {
   const headers = await read('_headers');
+  const rules = headers.split(/\r?\n(?=\/)/);
   for (const resource of ['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/expense-share.js']) {
-    const rule = headers.split(/\r?\n(?=\/)/).find(section => section.split(/\r?\n/, 1)[0] === resource);
+    const rule = rules.find(section => section.split(/\r?\n/, 1)[0] === resource);
     assert.match(rule ?? '', /Cache-Control: no-cache, must-revalidate/);
+  }
+  if (cloud) {
+    const releaseRule = rules.find(section => section.split(/\r?\n/, 1)[0] === '/release.json') ?? '';
+    assert.match(releaseRule, /^\s*Cache-Control: no-store\s*$/m);
+    assert.match(releaseRule, /^\s*Content-Type: application\/json\s*$/m);
   }
   assert.match(headers, /\/assets\/\*\s+Cache-Control: public, max-age=31536000, immutable/);
   const policy = headers.match(/^\s*Content-Security-Policy: (.+)$/m)?.[1];
