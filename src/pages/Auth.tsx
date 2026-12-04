@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { backendConfigured, supabase } from '../lib/supabase/client';
+import { useEffect, useState } from 'react';
+import { backendConfigured, signInWithGoogle } from '../lib/supabase/client';
+import { nativeAndroid } from '../lib/native';
 import { isMultiuser } from '../lib/owner';
 import { ChartPie, CloudCheck, LockKeyhole, ReceiptText } from 'lucide-react';
 import logoImg from '../assets/logo.jpg';
@@ -8,17 +9,23 @@ export default function Auth() {
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState(false);
 
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    const failed = () => { setFailure(true); setLoading(false); };
+    window.addEventListener('expense-auth-failed', failed);
+    return () => window.removeEventListener('expense-auth-failed', failed);
+  }, []);
+
   const handleLogin = async () => {
     setLoading(true);
     setFailure(false);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: window.location.origin + window.location.pathname,
-        ...(isMultiuser ? { queryParams: { prompt: 'select_account' } } : {}),
-      },
-    });
-    if (error) { setFailure(true); setLoading(false); }
+    try {
+      await signInWithGoogle(isMultiuser);
+      if (nativeAndroid) setLoading(false);
+    } catch {
+      setFailure(true);
+      setLoading(false);
+    }
   };
 
   return (

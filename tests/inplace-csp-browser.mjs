@@ -10,6 +10,8 @@ const { chromium } = await import(process.env.EXPENSE_PLAYWRIGHT_MODULE
 const statementTest = process.argv.includes('--statements');
 const upgradeTest = process.argv.includes('--upgrade');
 const applyUpdate = process.argv.includes('--apply-update');
+const mockInbox = [];
+const inboxConfirmations = [];
 const root = new URL(process.env.EXPENSE_CSP_BUILD ?? '../.inplace-app/', import.meta.url);
 const previousRoot = process.env.EXPENSE_CSP_PREVIOUS && new URL(process.env.EXPENSE_CSP_PREVIOUS, import.meta.url);
 if (upgradeTest) assert.ok(previousRoot, 'Set EXPENSE_CSP_PREVIOUS to the unpacked previous deployment');
@@ -145,6 +147,19 @@ try {
         else assert.ok(changes.some(change => change.table === 'accounts' &&
           change.data.name === accountName && change.data.user_id === owner));
         return route.fulfill({ status: 204, headers: cors });
+      }
+      if (url.pathname === '/rest/v1/upi_payments') {
+        assert.equal(request.headers().authorization, 'Bearer ' + token);
+        assert.equal(url.searchParams.get('user_id'), 'eq.' + owner);
+        return route.fulfill({ headers: cors, json: url.searchParams.get('review_status') === 'eq.confirmed' ? [] : mockInbox });
+      }
+      if (url.pathname === '/rest/v1/rpc/confirm_upi_payments') {
+        assert.equal(request.headers().authorization, 'Bearer ' + token);
+        const { expected_owner, requests: payments } = request.postDataJSON();
+        assert.equal(expected_owner, owner);
+        inboxConfirmations.push(...payments);
+        mockInbox.splice(0);
+        return route.fulfill({ headers: cors, json: payments.map(payment => ({ id: payment.payment_id, status: 'confirmed' })) });
       }
       if (url.pathname === '/auth/v1/user') return route.fulfill({ headers: cors, json: session.user });
     }
@@ -327,6 +342,8 @@ async function checkUpgrade(page, context) {
   if (process.env.EXPENSE_CSP_WORKBOOK) console.log('Synthetic XLSX parsed successfully offline after the upgrade.');
   await checkAssets();
 
+  if (process.argv.includes('--upi')) await checkUpi(upgraded, databaseChunk);
+
   if (applyUpdate && nextRelease) {
     servingPrevious = true;
     await upgraded.evaluate(async () => (await navigator.serviceWorker.ready).update());
@@ -336,9 +353,72 @@ async function checkUpgrade(page, context) {
     await upgraded.locator(`meta[name="expense-tracker-release"][content="${release(oldHtml)}"]`).waitFor({ state: 'attached' });
     await upgraded.locator('span').getByText(accountName, { exact: true }).first().waitFor();
     assert.equal(await upgraded.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
-    assert.equal(requests.uploads, 1);
+    const accountWrites = captured.flat().filter(change =>
+      change.table === 'accounts' && change.data.name === accountName && change.data.user_id === owner);
+    assert.equal(accountWrites.length, 1);
     console.log('Publishing the previous package restored its worker and kept the same session and account data.');
   }
+}
+
+async function checkUpi(page, databaseChunk) {
+  const date = new Date(Date.now() - 3600_000).toISOString();
+  const id = '00000000-0000-4000-8000-000000000101';
+  const friends = ['Sample A', 'Sample B', 'Sample C'].map((name, index) => ({
+    id: '00000000-0000-4000-8000-00000000011' + index, name,
+  }));
+  mockInbox.push({
+    id, user_id: owner, version: 1, kind: 'payment', direction: 'outgoing', payment_status: 'successful',
+    review_status: 'unreviewed', amount_cents: 120000, currency: 'INR', party: 'Synthetic Group Meal', account_suffix: '1234',
+    sources: ['com.google.android.apps.nbu.paisa.user'], confidence: 95, reference: '121212121210', original_reference: null,
+    occurred_on: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(date)),
+    occurred_at: date, first_detected_at: date, last_posted_at: date, debit_observed: true,
+    review_after: null, related_payment_id: null, posting_id: null, ledger_group_id: null,
+    account_id: null, category_id: null, booked_amount_cents: null, classification: null,
+  });
+  const account = await page.evaluate(async ({ chunk, owner, friends, accountName, date }) => {
+    const module = await import('/assets/' + chunk);
+    const database = Object.values(module).find(value => typeof value.getUploadQueueStats === 'function');
+    await database.writeTransaction(async tx => {
+      for (const friend of friends) await tx.execute('INSERT INTO friends (id,user_id,name,created_at) VALUES (?,?,?,?)',
+        [friend.id, owner, friend.name, date]);
+    });
+    return (await database.get('SELECT id FROM accounts WHERE user_id=? AND name=?', [owner, accountName])).id;
+  }, { chunk: databaseChunk, owner, friends, accountName, date });
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' }).click();
+  const card = page.locator('.phase-home').getByRole('link', { name: /Transaction Inbox/ });
+  await card.waitFor();
+  assert.match(await card.innerText(), /1 payment needs attention/);
+  assert.match(await page.locator('#total-balance').innerText(), /••/);
+  await card.click();
+  await page.getByRole('heading', { name: 'Transaction Inbox' }).waitFor();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Review UPI payment' });
+  try {
+    await review.getByRole('combobox', { name: 'Account', exact: true }).selectOption(account);
+  } catch (error) {
+    console.error('Synthetic inbox state', { errors, visibleText: (await page.locator('body').innerText()).slice(-600) });
+    throw error;
+  }
+  await review.getByLabel('Classification').selectOption('split');
+  await review.getByLabel('Splitting mode').selectOption('individual');
+  for (const [index, value] of ['250', '400', '200'].entries()) {
+    await review.getByLabel('Add an existing friend').selectOption(friends[index].id);
+    await review.getByLabel(friends[index].name + ' share (INR)').fill(value);
+  }
+  await review.getByText(/Your expense ₹350\.00.*Friends owe ₹850\.00/).waitFor();
+  assert.equal(await review.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+  await review.getByRole('button', { name: 'Confirm payment' }).click();
+  await page.getByText('Payment confirmed.', { exact: false }).waitFor();
+  assert.equal(inboxConfirmations.length, 1);
+  const [plan] = inboxConfirmations;
+  assert.equal(plan.payment_id, id);
+  assert.equal(plan.account_id, account);
+  assert.deepEqual(plan.postings.map(posting => [posting.account_id, posting.amount_cents]), [[account, 120000], [null, 35000]]);
+  assert.deepEqual(JSON.parse(plan.shared_payload).shares.map(share => share.amount), [35000, 25000, 40000, 20000]);
+  assert.deepEqual(await page.evaluate(() => window.cspViolations), []);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await page.getByText(accountName, { exact: true }).first().waitFor();
+  console.log('UPI Inbox review rendered with the existing theme and sent the exact ₹1,200 split under the authenticated owner.');
 }
 
 async function waitForWorker(versions, expected, matches = () => true) {

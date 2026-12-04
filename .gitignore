@@ -13,6 +13,12 @@ dist-ssr
 dist-demo
 dev-dist
 netlify-publish/
+android-web/
+android-artifacts/
+*.apk
+*.jks
+*.keystore
+*.p12
 .netlify/
 .phase1-*/
 .phase2-*/

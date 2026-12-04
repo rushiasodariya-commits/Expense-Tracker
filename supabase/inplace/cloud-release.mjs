@@ -29,8 +29,12 @@ export function cloudInPlaceEnvironment(mode) {
   if (process.env.CONTEXT !== 'production' || process.env.SITE_NAME !== productionSite || process.env.BRANCH !== 'main') {
     throw new Error('The in-place cloud build requires main in the existing Netlify production project.');
   }
+  return productionBrowserEnvironment();
+}
+
+export function productionBrowserEnvironment() {
   if (Object.keys(process.env).some(key => key.startsWith('VITE_'))) {
-    throw new Error('Configure the approved EXPENSE_PRODUCTION_* variables in Netlify instead of VITE_ variables.');
+    throw new Error('Configure the approved EXPENSE_PRODUCTION_* build variables instead of VITE_ variables.');
   }
   const supabase = process.env.EXPENSE_PRODUCTION_SUPABASE_URL;
   const key = process.env.EXPENSE_PRODUCTION_SUPABASE_PUBLISHABLE_KEY;

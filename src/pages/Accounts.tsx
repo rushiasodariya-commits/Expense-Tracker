@@ -13,6 +13,9 @@ import ImportModal from '../components/ImportModal';
 import { formatCurrency } from '../lib/utils';
 import { isDemo } from '../lib/owner';
 import { useOwnerPreferences } from '../lib/ownerPreferences';
+import { expenseNative, nativeAndroid } from '../lib/native';
+import AutomaticTracking from '../components/AutomaticTracking';
+import { inboxAvailable } from '../lib/upi/inbox';
 import BackupPanel from '../components/BackupPanel';
 import PhaseSettings from '../components/PhaseSettings';
 
@@ -87,6 +90,7 @@ export default function Accounts() {
 
   const handleLogout = async () => {
     try {
+      if (nativeAndroid) await expenseNative.bindOwner({ owner: null, expiresAt: 0 });
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) setLogoutError(true);
     } catch { setLogoutError(true); }
@@ -130,6 +134,7 @@ export default function Accounts() {
             {paymentTools.map(([to, label, Icon]) => <Link key={to} className="settings-tool-link" to={to}><Icon size={16} aria-hidden="true" />{label}</Link>)}
           </div>
         </nav>
+        {inboxAvailable && <AutomaticTracking accounts={accounts ?? []} />}
         {panel === 'balances' && <section className="p-card settings-card">
           <h2 className="font-semibold">Account breakdown</h2>
           <p className="phase-muted">Hidden accounts are excluded from available balance and included in spending insights.</p>

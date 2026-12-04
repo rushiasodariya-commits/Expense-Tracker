@@ -12,3 +12,4 @@ export function cloudInPlaceEnvironment(mode: string): {
   VITE_POWERSYNC_URL: string;
   VITE_STATEMENT_IMPORT_ENABLED: 'true';
 };
+export function productionBrowserEnvironment(): ReturnType<typeof cloudInPlaceEnvironment>;

@@ -53,8 +53,8 @@ try {
     EXPENSE_CSP_PREVIOUS: pathToFileURL(previous + sep).href,
     EXPENSE_CSP_WORKBOOK: pathToFileURL(workbook).href,
   };
-  await run(['tests/inplace-csp-browser.mjs', '--upgrade', '--apply-update'], fixtureEnv);
-  await run(['tests/inplace-csp-browser.mjs', '--upgrade', '--mobile'], fixtureEnv);
+  await run(['tests/inplace-csp-browser.mjs', '--upgrade', '--apply-update', '--upi'], fixtureEnv);
+  await run(['tests/inplace-csp-browser.mjs', '--upgrade', '--mobile', '--upi'], fixtureEnv);
 } finally {
   await rm(temporary, { recursive: true, force: true });
 }

@@ -1,7 +1,7 @@
-export const isDemo = import.meta.env.MODE === 'demo' || import.meta.env.MODE === 'netlify-preview';
+export const isDemo = ['demo', 'android-demo', 'netlify-preview'].includes(import.meta.env.MODE);
 export const isRehearsal = import.meta.env.MODE === 'rehearsal' || import.meta.env.MODE === 'inplace-legacy-fixture';
 export const isInPlace = ['inplace', 'inplace-fixture', 'netlify-inplace', 'netlify-fixture'].includes(import.meta.env.MODE);
-export const isMultiuser = import.meta.env.MODE === 'multiuser' || isInPlace;
+export const isMultiuser = ['multiuser', 'android-production'].includes(import.meta.env.MODE) || isInPlace;
 
 // The startup session selects the browser workspace before the SQLite or UI stores load.
 export let browserWorkspaceOwner: string | null = null;
