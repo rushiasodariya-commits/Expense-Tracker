@@ -3,6 +3,7 @@ package com.expensetracker.rushiasodariya;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
+import android.util.Log;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -11,12 +12,18 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "ExpenseNative")
 public final class ExpenseNativePlugin extends Plugin {
+    private static final String AUTH_LOG_TAG = "ExpenseNativeAuth";
     private static final String AUTH_SCHEME = "com.expensetracker.rushiasodariya";
     private static final String SIGN_IN_WINDOW = "oauth_started";
+    // Supabase Auth saves a verifier per PKCE flow, an index, and a legacy verifier.
+    private static final Pattern AUTH_STORAGE_KEY = Pattern.compile(
+        "sb-[a-z0-9]{1,40}-auth-token(?:-user|-code-verifier|-flows-code-verifier|-flow-[A-Za-z0-9_-]{8,64}-code-verifier)?"
+    );
     private static volatile WeakReference<ExpenseNativePlugin> current = new WeakReference<>(null);
     private CaptureStore store;
     private ExpenseVault vault;
@@ -49,6 +56,7 @@ public final class ExpenseNativePlugin extends Plugin {
             result.put("value", value == null ? JSONObject.NULL : value);
             call.resolve(result);
         } catch (Exception ignored) {
+            Log.w(AUTH_LOG_TAG, "Could not read private sign-in storage");
             call.reject("Private sign-in storage is unavailable");
         }
     }
@@ -60,14 +68,19 @@ public final class ExpenseNativePlugin extends Plugin {
             vault.set(authKey(call), value);
             call.resolve();
         } catch (Exception ignored) {
+            Log.w(AUTH_LOG_TAG, "Could not write private sign-in storage");
             call.reject("Private sign-in storage is unavailable");
         }
     }
 
     private static String authKey(PluginCall call) {
         String key = call.getString("key", "");
-        if (!key.matches("sb-[a-z0-9]{1,40}-auth-token(?:-code-verifier|-user)?")) throw new IllegalArgumentException();
+        if (!isAuthStorageKey(key)) throw new IllegalArgumentException();
         return key;
+    }
+
+    static boolean isAuthStorageKey(String key) {
+        return AUTH_STORAGE_KEY.matcher(key).matches();
     }
 
     @PluginMethod public void openAuth(PluginCall call) {
@@ -81,6 +94,7 @@ public final class ExpenseNativePlugin extends Plugin {
             getActivity().startActivity(browser);
             call.resolve();
         } catch (Exception ignored) {
+            Log.w(AUTH_LOG_TAG, "Could not open the sign-in browser");
             call.reject("The sign-in browser could not open");
         }
     }
@@ -106,6 +120,7 @@ public final class ExpenseNativePlugin extends Plugin {
                 }
                 call.resolve(result);
             } catch (Exception ignored) {
+                Log.w(AUTH_LOG_TAG, "Could not process the sign-in callback");
                 call.reject("The sign-in response could not be processed");
             }
         });
