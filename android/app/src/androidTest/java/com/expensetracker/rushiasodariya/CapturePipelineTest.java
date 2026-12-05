@@ -144,6 +144,9 @@ public class CapturePipelineTest {
         var samsung = notice().setWhen(now).setContentTitle("VM-HDFCBK-T").setContentText("New message")
             .setStyle(new Notification.BigTextStyle().bigText(debit)).build();
         assertEquals(Long.valueOf(25_000), BankSmsNotice.read(samsung, now, consent).result().payment().amount());
+        var hidden = notice().setWhen(now).setContentTitle("VM-HDFCBK-T").setContentText("Content hidden")
+            .setStyle(new Notification.BigTextStyle().bigText(debit)).build();
+        assertEquals(PaymentNotice.Rejection.NO_TEXT, BankSmsNotice.read(hidden, now, consent).result().rejection());
         var personal = notice().setWhen(now).setContentTitle("Example Group").setContentText(debit).build();
         assertNull(BankSmsNotice.read(personal, now, consent));
     }

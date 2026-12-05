@@ -65,7 +65,8 @@ final class CaptureListenerSelfTest {
 
     static void receive(StatusBarNotification posted) {
         var attempt = pending;
-        if (attempt == null || posted.getUid() != Process.myUid() || posted.getId() != ID ||
+        if (attempt == null || !Process.myUserHandle().equals(posted.getUser()) ||
+            (Build.VERSION.SDK_INT >= 29 && posted.getUid() != Process.myUid()) || posted.getId() != ID ||
             !attempt.tag().equals(posted.getTag()) || !CHANNEL.equals(posted.getNotification().getChannelId())) return;
         finish(attempt, "delivered");
     }

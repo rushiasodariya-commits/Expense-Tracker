@@ -23,11 +23,12 @@ final class BankSmsNotice {
     private static final Pattern SENDER = rule("\\A(?:[A-Z]{2}-)?HDFCB[KN](?:-[A-Z])?\\z");
     private static final String HEADER = "\\A(?:(?:HDFC\\s+Bank\\s+)?(?:UPI\\s+)?(?:(?:payment|transaction)\\s+)?(?:alert|update)\\s*[:!.-]?\\s*)?";
     private static final String VERB = "(?<verb>sent|paid|debited|received|credited)\\b";
-    private static final Pattern VERB_FIRST = rule(HEADER + VERB + "\\s+(?:by\\s+)?" + PaymentNotice.MONEY);
+    private static final Pattern VERB_FIRST = rule(HEADER + VERB + "\\s+(?:by\\s+)?" + PaymentNotice.MONEY + "(?=\\s|[.,;]|$)");
     private static final Pattern AMOUNT_FIRST = rule(HEADER + PaymentNotice.MONEY + "\\s+(?:(?:was|has\\s+been)\\s+)?" + VERB);
     private static final Pattern ACCOUNT = rule("\\b(from|to|in|into)\\s+(?:your\\s+)?HDFC\\s+Bank\\s+(?:a/c|acct\\.?|account)\\s*(?:(?:no\\.?|number)\\s*)?(?:ending\\s+(?:in|with)\\s*|(?:[x*•]\\s*)+)(\\d{4})(?!\\d)");
     private static final Pattern NON_POSTED = rule("\\b(?:failed|failure|declined|unsuccessful|pending|cancelled|canceled|reversal|reversed|refund(?:ed)?|not\\s+(?:(?:been|be)\\s+)?(?:debited|credited|sent|paid)|payment request|collect request|will be (?:debited|credited|sent|paid))\\b");
-    private static final Pattern HIDDEN = rule("\\A(?:content hidden|notification content hidden|sensitive notification content hidden|new messages?)\\z");
+    private static final Pattern REDACTED = rule("\\A(?:content hidden|notification content hidden|sensitive notification content hidden)[.!]?\\z");
+    private static final Pattern MESSAGE_COUNT = rule("\\A(?:new messages?|\\d+ new messages?)[.!]?\\z");
 
     record Alert(Result result, long postedAt) {}
 
@@ -38,8 +39,12 @@ final class BankSmsNotice {
     }
 
     static String defaultMessagesPackage(Context context) {
-        String packageName = Telephony.Sms.getDefaultSmsPackage(context);
-        return isMessagesPackage(packageName) ? packageName : null;
+        try {
+            String packageName = Telephony.Sms.getDefaultSmsPackage(context);
+            return isMessagesPackage(packageName) ? packageName : null;
+        } catch (SecurityException ignored) {
+            return null;
+        }
     }
 
     static Result parse(CharSequence sender, CharSequence text) {
@@ -47,7 +52,9 @@ final class BankSmsNotice {
         if (text == null || text.length() == 0) return Result.rejected(Rejection.NO_TEXT);
         if (text.length() > MAX_LENGTH) return Result.rejected(Rejection.TEXT_TOO_LONG);
         String message = PaymentNotice.normalize(text.toString());
-        if (message.isEmpty() || HIDDEN.matcher(message).matches()) return Result.rejected(Rejection.NO_TEXT);
+        if (message.isEmpty() || REDACTED.matcher(message).matches() || MESSAGE_COUNT.matcher(message).matches()) {
+            return Result.rejected(Rejection.NO_TEXT);
+        }
         if (PaymentNotice.privateContent(message)) return Result.rejected(Rejection.PRIVATE_CONTENT);
         if (NON_POSTED.matcher(message).find()) return Result.rejected(Rejection.NON_PAYMENT);
 
@@ -89,6 +96,10 @@ final class BankSmsNotice {
             CharSequence compactTitle = extras.getCharSequence(Notification.EXTRA_TITLE);
             CharSequence expandedTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG);
             CharSequence title = bankSender(compactTitle) ? compactTitle : expandedTitle;
+            CharSequence compact = extras.getCharSequence(Notification.EXTRA_TEXT);
+            if (compact != null && compact.length() <= 80 && REDACTED.matcher(PaymentNotice.normalize(compact.toString())).matches()) {
+                return bankSender(title) ? new Alert(Result.rejected(Rejection.NO_TEXT), postedAt) : null;
+            }
             if (extras.containsKey(Notification.EXTRA_MESSAGES)) {
                 // If Android hides messaging details, do not fall back to older or alternate text.
                 var style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification);
@@ -108,8 +119,12 @@ final class BankSmsNotice {
             long when = notification.when > 0 ? Math.min(notification.when, postedAt) : postedAt;
             CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
             if (lines != null && lines.length > 1) return null;
+            if (compact != null) {
+                if (compact.length() > MAX_LENGTH) return new Alert(Result.rejected(Rejection.TEXT_TOO_LONG), when);
+                if (PaymentNotice.privateContent(PaymentNotice.normalize(compact.toString()))) return null;
+            }
             CharSequence expanded = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-            CharSequence text = expanded != null ? expanded : extras.getCharSequence(Notification.EXTRA_TEXT);
+            CharSequence text = expanded != null ? expanded : compact;
             if (text == null && lines != null && lines.length == 1) text = lines[0];
             return classify(title, text, when);
         } catch (RuntimeException ignored) {
@@ -126,6 +141,6 @@ final class BankSmsNotice {
     }
 
     private static boolean bankSender(CharSequence sender) {
-        return sender != null && sender.length() <= 24 && SENDER.matcher(sender.toString().strip()).matches();
+        return sender != null && sender.length() <= 24 && SENDER.matcher(PaymentNotice.normalize(sender.toString())).matches();
     }
 }
