@@ -52,18 +52,19 @@ final class PaymentNotice {
     private static final Pattern AMOUNT = rule(MONEY);
     private static final Pattern BALANCE_AMOUNT = rule("\\b(?:(?:avl\\.?|avail\\.?|available|remaining)\\s+)?bal(?:ance)?\\.?\\s*(?:is\\b\\s*)?[:=]?\\s*" + MONEY);
     private static final Pattern AMOUNT_TO_RECIPIENT = rule(MONEY + "\\s+(?:to|at)\\s+\\p{L}|\\bto\\s*:\\s*\\p{L}");
-    private static final String REF_LABEL = "(?:ref(?:erence)?|rrn|utr)\\.?";
+    private static final String REF_LABEL = "(?:ref(?:erence)?|rrn|utr)\\b\\.?";
     private static final String REF_NUMBER = "(?:\\s*(?:no\\.?|number|id))?\\s*[:#-]?\\s*(\\d{12})(?!\\d)";
     private static final Pattern ORIGINAL = rule("\\b(?:original|against)\\s+(?:upi\\s+)?(?:txn\\s+|transaction\\s+)?(?:" + REF_LABEL + "|id)" + REF_NUMBER);
     private static final Pattern REFERENCE = rule("\\b(?:(?:upi\\s+)?" + REF_LABEL + "|upi\\s+(?:transaction|txn)\\s+id)" + REF_NUMBER);
-    private static final Pattern MASKED_ACCOUNT = rule("\\b(?:a/c|acct|account|a/c no\\.?)\\s*(?:ending\\s+(?:in|with)\\s*|(?:[x*•]\\s*){2,})(\\d{4})(?!\\d)");
-    private static final Pattern DATE = rule("\\b(?:on\\s+)?(\\d{1,2})(?:[/-]|\\s+)(\\d{1,2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:[/-]|\\s+)(\\d{4}|\\d{2})(?![\\d/.-])(?:\\s+(?:at\\s+)?([0-2]\\d):([0-5]\\d)(?::([0-5]\\d))?(?![\\d:]))?");
+    private static final Pattern MASKED_ACCOUNT = rule("\\b(?:a/c|acct\\.?|account)\\s*(?:(?:no\\.?|number)\\s*)?" +
+        "(?:ending\\s+(?:(?:in|with)\\s+)?|(?:[x*•]\\s*)+-?\\s*)(\\d{4})(?!\\d)");
+    private static final Pattern DATE = rule("\\b(?:on\\s+)?(\\d{1,2})(?:[/-]|\\s+)(\\d{1,2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:[/-]|\\s+)(\\d{4}|\\d{2})(?![\\d/-]|\\.\\d)(?:\\s+(?:at\\s+)?([0-2]\\d):([0-5]\\d)(?::([0-5]\\d))?(?![\\d:]))?");
     private static final DateTimeFormatter MONTH = new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("MMM").toFormatter(Locale.ENGLISH);
     private static final ZoneId KOLKATA = ZoneId.of("Asia/Kolkata");
     private static final String MOVEMENT = "(?:debited|deducted|credited(?:\\s+back)?|received|refunded|reversed|returned|sent|paid|transferred)";
-    private static final Pattern UNBOOKED_WORDING = rule("\\b(?:not\\s+(?:(?:been|be)\\s+)?" + MOVEMENT +
-        "|(?:will|may|would|should|can)\\s+be\\s+" + MOVEMENT +
-        "|if\\s+(?:(?:the\\s+)?(?:amount|money|payment)\\s+)?(?:(?:was|is|has been)\\s+)?" + MOVEMENT +
+    private static final Pattern UNBOOKED_WORDING = rule("\\b(?:not\\s+(?:yet\\s+)?(?:(?:been|be)\\s+)?" + MOVEMENT +
+        "|(?:will|may|might|would|should|can)\\s+(?:be|get)\\s+" + MOVEMENT +
+        "|if\\s+(?:(?:(?:the|your)\\s+)?(?:amount|money|payment|account)\\s+)?(?:(?:was|is|has been|gets)\\s+)?" + MOVEMENT +
         "|(?:request|complaint|ticket|message|notification)\\s+(?:(?:was|is|has been)\\s+)?received)\\b");
     private static final Pattern BOOKED_DEBIT = rule("\\b(?:debited|deducted|money was taken)\\b");
     private static final Pattern BOOKED_CREDIT = rule("\\b(?:credited|received)\\b");

@@ -105,7 +105,8 @@ async function buildConfirmation(tx: Transaction, owner: string, payment: InboxP
   }
   const amount: number = enteredAmount;
   const needsVerification = payment.payment_status === 'pending' || payment.payment_status === 'unknown' ||
-    payment.payment_status === 'debited_unresolved' || payment.direction !== direction || classification === 'unresolved';
+    payment.payment_status === 'debited_unresolved' || payment.direction !== direction || classification === 'unresolved' ||
+    classification === 'reversal' && payment.kind === 'payment';
   if (needsVerification && !draft.verified) throw new Error('Verify the bank movement before confirming.');
   const occurredAt = datedPosting(draft.date, draft.time);
   if (draft.date > localDate()) throw new Error('Choose a payment date through today.');

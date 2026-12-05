@@ -23,6 +23,8 @@ final class CaptureStore extends SQLiteOpenHelper {
     }
 
     private static final long DAY = 86_400_000L;
+    private static final int CAPACITY = 2000;
+    private static final int PAGE_SIZE = 100;
     private static final Object LOCK = new Object();
     private static volatile boolean storageProblem;
     private final ExpenseVault vault;
@@ -189,7 +191,7 @@ final class CaptureStore extends SQLiteOpenHelper {
             SQLiteDatabase db = getWritableDatabase();
             try (Cursor cursor = db.rawQuery("SELECT count(*) FROM queue", null)) {
                 cursor.moveToFirst();
-                if (cursor.getInt(0) >= 2000) {
+                if (cursor.getInt(0) >= CAPACITY) {
                     storageProblem = true;
                     return QueueResult.skipped("queue_full");
                 }
@@ -228,13 +230,19 @@ final class CaptureStore extends SQLiteOpenHelper {
     }
 
     JSONArray pending(String owner) throws Exception {
+        return pending(owner, 0);
+    }
+
+    JSONArray pending(String owner, int offset) throws Exception {
         synchronized (LOCK) {
             requireOwner(owner);
+            if (offset < 0 || offset >= CAPACITY) throw new IllegalArgumentException();
             prune();
             String ownerKey = ownerKey(owner);
             JSONArray events = new JSONArray();
             try (Cursor cursor = getReadableDatabase().rawQuery(
-                "SELECT id,payload FROM queue WHERE owner=? ORDER BY created,id LIMIT 100", new String[]{ ownerKey })) {
+                "SELECT id,payload FROM queue WHERE owner=? ORDER BY created,id LIMIT ? OFFSET ?",
+                new String[]{ ownerKey, Integer.toString(PAGE_SIZE), Integer.toString(offset) })) {
                 while (cursor.moveToNext()) {
                     events.put(new JSONObject(vault.decrypt(ownerKey + cursor.getString(0), cursor.getString(1))));
                 }
@@ -246,7 +254,7 @@ final class CaptureStore extends SQLiteOpenHelper {
     void acknowledge(String owner, JSONArray ids) throws Exception {
         synchronized (LOCK) {
             requireOwner(owner);
-            if (ids.length() > 100) throw new IllegalArgumentException();
+            if (ids.length() > PAGE_SIZE) throw new IllegalArgumentException();
             String ownerKey = ownerKey(owner);
             SQLiteDatabase db = getWritableDatabase();
             db.beginTransaction();

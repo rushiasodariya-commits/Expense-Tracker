@@ -40,7 +40,7 @@ const syncLabels: Record<CaptureSyncStatus, string> = {
   invalid_queue_event: 'A queued payment could not be validated',
   access_denied: 'Supabase denied the upload',
   network_error: 'The connection to Supabase failed',
-  server_validation: 'Supabase rejected the payment details',
+  server_validation: 'Some details could not sync and are still on this device.',
   server_error: 'The upload did not complete. Expense Tracker will retry.',
   missing_acknowledgement: 'Supabase did not acknowledge every queued payment',
 };

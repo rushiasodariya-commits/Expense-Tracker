@@ -51,7 +51,7 @@ jobs:
       - name: Verify and label preview APK
         run: |
           mkdir -p android-artifacts
-          file="Expense-Tracker-2.0.4-preview-${GITHUB_SHA::12}.apk"
+          file="Expense-Tracker-2.0.5-preview-${GITHUB_SHA::12}.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "android-artifacts/$file"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "android-artifacts/$file"
           (cd android-artifacts && sha256sum "$file" > "$file.sha256")

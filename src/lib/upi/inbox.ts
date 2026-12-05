@@ -5,6 +5,7 @@ import { isDemo, isMultiuser } from '../owner';
 import { backendConfigured, supabase } from '../supabase/client';
 import { expenseNative, nativeAndroid, paymentApps } from '../native';
 import { observation, type InboxPayment, type Observation } from './model';
+import { uploadQueuedObservations, type CaptureUploadProblem } from './upload';
 
 export const inboxAvailable = isMultiuser && backendConfigured && !isDemo;
 export const captureAvailable = inboxAvailable && nativeAndroid;
@@ -12,9 +13,11 @@ export const inboxKey = ['upi-inbox'] as const;
 export const captureKey = ['upi-capture'] as const;
 export const preferencesKey = ['upi-preferences'] as const;
 const captureSyncKey = ['upi-capture-sync'] as const;
+const capturePageSize = 100;
+const capturePageLimit = 20;
 
 export type CaptureSyncStatus = 'idle' | 'offline' | 'sign_in_required' | 'syncing' | 'synced' | 'queue_error' |
-  'invalid_queue_event' | 'access_denied' | 'network_error' | 'server_validation' | 'server_error' | 'missing_acknowledgement';
+  'invalid_queue_event' | 'server_validation' | CaptureUploadProblem;
 
 const suggestionsStorageKey = (owner: string) => 'expense-upi-suggestions-' + owner;
 export const smartSuggestionsEnabled = (owner: string) => localStorage.getItem(suggestionsStorageKey(owner)) !== 'off';
@@ -66,13 +69,13 @@ export function useCaptureState() {
   });
 }
 
-async function readCaptureQueue(owner: string) {
-  const { events } = await expenseNative.queuedPayments({ owner });
+async function readCaptureQueue(owner: string, offset = 0) {
+  const { events } = await expenseNative.queuedPayments({ owner, offset });
   const valid = events.flatMap(raw => {
     const parsed = observation.safeParse(raw);
     return parsed.success && Object.hasOwn(paymentApps, parsed.data.source) ? [parsed.data] : [];
   });
-  return { events: valid, invalidCount: events.length - valid.length };
+  return { events: valid, totalRead: events.length };
 }
 
 export function useQueuedPayments() {
@@ -114,6 +117,7 @@ export function useNativeCaptureSync(owner: string) {
     let alive = true;
     let running = false;
     let waiting = false;
+    const rejected = new Set<string>();
     let listener: { remove(): Promise<void> } | undefined;
     const current = () => alive && owner === useOwnerStore.getState().owner;
     function report(status: CaptureSyncStatus) {
@@ -129,40 +133,50 @@ export function useNativeCaptureSync(owner: string) {
       let onError: CaptureSyncStatus = 'queue_error';
       try {
         let auth: Awaited<ReturnType<typeof inboxSession>> | undefined;
-        for (let batch = 0; current() && batch < 20; batch++) {
+        let offset = 0;
+        let synced = false;
+        let hasInvalid = false;
+        let hasRejected = false;
+        for (let batch = 0; current() && batch < capturePageLimit; batch++) {
           onError = 'queue_error';
-          const { events, invalidCount } = await readCaptureQueue(owner);
-          if (!current()) break;
-          if (!events.length) {
-            report(invalidCount ? 'invalid_queue_event' : 'idle');
-            break;
+          const { events, totalRead } = await readCaptureQueue(owner, offset);
+          if (!current()) return;
+          const upload = events.filter(event => !rejected.has(event.id));
+          hasInvalid ||= totalRead > events.length;
+          hasRejected ||= upload.length < events.length;
+          // Only the retained rows occupy positions in the next page after acknowledgement.
+          offset += totalRead - upload.length;
+          if (upload.length) {
+            onError = 'sign_in_required';
+            auth ??= await inboxSession(owner);
+            if (!current()) return;
+            onError = 'server_error';
+            report('syncing');
+            const { Authorization } = auth;
+            const result = await uploadQueuedObservations(upload, async observations => {
+              if (!current()) throw new Error('The tracking workspace changed.');
+              return supabase.rpc('ingest_upi_notifications', { expected_owner: owner, observations })
+                .setHeader('Authorization', Authorization);
+            });
+            if (!current()) return;
+            result.rejected.forEach(id => rejected.add(id));
+            hasRejected ||= result.rejected.length > 0;
+            offset += result.rejected.length;
+            if (result.acknowledged.length) {
+              onError = 'queue_error';
+              await expenseNative.acknowledgePayments({ owner, ids: result.acknowledged });
+              if (!current()) return;
+              client.setQueryData<Observation[]>([...captureKey, 'queue', owner],
+                rows => rows?.filter(event => !result.acknowledged.includes(event.id)));
+              void client.invalidateQueries({ queryKey: [...inboxKey, owner] });
+              synced = true;
+            }
+            if (result.problem) { report(result.problem); return; }
           }
-          onError = 'sign_in_required';
-          auth ??= await inboxSession(owner);
-          if (!current()) break;
-          onError = 'server_error';
-          report('syncing');
-          const { data, error, status } = await supabase.rpc('ingest_upi_notifications', { expected_owner: owner, observations: events })
-            .setHeader('Authorization', auth.Authorization);
-          if (!current()) break;
-          if (error) {
-            if (status === 401 || status === 403 || error.code === '42501') report('access_denied');
-            else if (status === 0) report('network_error');
-            else if (error.code === 'P0001' && error.message === 'Invalid structured detection') report('server_validation');
-            else report('server_error');
-            break;
-          }
-          const acknowledged = Array.isArray(data) ? events.filter(event => data.includes(event.id)).map(event => event.id) : [];
-          if (!acknowledged.length) { report('missing_acknowledgement'); break; }
-          onError = 'queue_error';
-          await expenseNative.acknowledgePayments({ owner, ids: acknowledged });
-          if (!current()) break;
-          client.setQueryData<Observation[]>([...captureKey, 'queue', owner], rows => rows?.filter(event => !acknowledged.includes(event.id)));
-          void client.invalidateQueries({ queryKey: [...inboxKey, owner] });
-          if (acknowledged.length < events.length) { report('missing_acknowledgement'); break; }
-          report(invalidCount ? 'invalid_queue_event' : 'synced');
-          if (events.length < 100) break;
+          if (totalRead < capturePageSize) break;
         }
+        if (!hasRejected) rejected.clear();
+        report(hasRejected ? 'server_validation' : hasInvalid ? 'invalid_queue_event' : synced ? 'synced' : 'idle');
       } catch {
         report(onError);
       } finally {

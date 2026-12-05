@@ -68,7 +68,8 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
   const choices = directionChosen ? optionsFor(payment, draft.direction) : [];
   const classification = draft.classification;
   const canVerify = payment.payment_status === 'unknown' || payment.payment_status === 'pending' ||
-    payment.payment_status === 'debited_unresolved' || payment.direction !== draft.direction || classification === 'unresolved';
+    payment.payment_status === 'debited_unresolved' || payment.direction !== draft.direction || classification === 'unresolved' ||
+    classification === 'reversal' && payment.kind === 'payment';
   const split = classification === 'split';
   const splitRefund = classification === 'split-refund';
   const settlement = classification === 'friend-in' || classification === 'friend-out';

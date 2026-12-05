@@ -181,7 +181,7 @@ public final class ExpenseNativePlugin extends Plugin {
 
     @PluginMethod public void queuedPayments(PluginCall call) {
         try {
-            call.resolve(new JSObject().put("events", store.pending(call.getString("owner"))));
+            call.resolve(new JSObject().put("events", store.pending(call.getString("owner"), call.getInt("offset", 0))));
         } catch (Exception ignored) {
             call.reject("The local capture queue is unavailable");
         }

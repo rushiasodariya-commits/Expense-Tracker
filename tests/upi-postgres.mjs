@@ -83,11 +83,24 @@ export async function exerciseUpi({ database, read, as, asRole, single, upload, 
   await assert.rejects(review([plan(await payment(failed.reference), 'expense')]), /available evidence/);
   await assert.rejects(review([plan(await payment(pending.reference), 'expense')]), /available evidence/);
   await assert.rejects(push([event('121212121209', { party: 'OTP example' })]), /structured detection/);
+  const validBeforeRejected = event('121212121270');
+  const brokenDate = event('121212121271', { occurred_on: '2099-01-05' });
+  await assert.rejects(push([validBeforeRejected, brokenDate]), /structured detection/);
+  assert.equal(await payment(validBeforeRejected.reference), undefined);
+  assert.deepEqual(await push([validBeforeRejected]), [validBeforeRejected.id]);
   await assert.rejects(push([failed], bob, alice), /access denied/);
   await assert.rejects(asRole('anon', tx => tx.query('select * from public.upi_payments')), /permission denied/);
   await assert.rejects(as(alice, tx => tx.query('select * from expense_private.upi_observations')), /permission denied/);
   assert.equal(await as(bob, tx => single(tx, 'select count(*)::int as value from upi_payments')), 0);
   await assert.rejects(review([plan(await payment(pending.reference), 'expense')], bob), /unavailable/);
+
+  const beforeBankEvidence = await payment(failed.reference);
+  const bankEvidenceMigration = await read('supabase/migrations/00013_preserve_upi_bank_evidence.sql');
+  await database.exec(bankEvidenceMigration.replace(/commit;\s*$/i, 'rollback;'));
+  assert.deepEqual(await payment(failed.reference), beforeBankEvidence);
+  await database.exec(bankEvidenceMigration);
+  assert.deepEqual(await payment(failed.reference), { ...beforeBankEvidence, unverified_bank_alert: false });
+  await assert.rejects(asRole('anon', tx => tx.query("select public.ingest_upi_notifications(null, '[]'::jsonb)")), /permission denied/);
 
   // Both notification paths report the same payment reference. A bank SMS alone
   // stays unverified, including after a lost acknowledgement and replay.
@@ -118,6 +131,42 @@ export async function exerciseUpi({ database, read, as, asRole, single, upload, 
     assert.equal(await payment(reference, { direction, owner: bob }), undefined);
   }
   assert.equal((await ownedLedger()).length, 0);
+
+  // A conflicting app status cannot hide an independently reported bank movement.
+  // It stays unverified and no ledger entry is created by either notification.
+  for (const [reference, direction, classification] of [
+    ['121212121282', 'outgoing', 'expense'],
+    ['121212121283', 'incoming', 'income'],
+  ]) {
+    const amount_cents = 25_000;
+    const failure = event(reference, { direction, amount_cents, status: 'failed', party: null });
+    const bank = event(reference, { source: sourceB, direction, amount_cents, status: 'unknown',
+      party: 'Synthetic Peer', account_suffix: '1234', confidence: 65 });
+    const ordered = direction === 'outgoing' ? [failure, bank] : [bank, failure];
+    for (const item of ordered) await push([item]);
+    const candidate = await payment(reference, { direction });
+    assert.equal(candidate.payment_status, 'unknown', 'A masked HDFC alert must remain reviewable when a payment app reports failure');
+    assert.equal(candidate.temporary_until, null);
+    assert.equal(candidate.unverified_bank_alert, true);
+    assert.equal(candidate.debit_observed, false);
+    assert.equal(candidate.party, bank.party);
+    await assert.rejects(review([plan(candidate, classification)]), /available evidence/);
+    assert.equal(await as(alice, tx => single(tx, 'select count(*)::int as value from upi_payments where reference=$1', [reference])), 1);
+  }
+
+  const dateOnly = event('121212121284', { source: sourceB, status: 'unknown', direction: 'incoming',
+    occurred_on: '2026-02-27', account_suffix: '1234' });
+  const otherDay = event(dateOnly.reference, { direction: dateOnly.direction,
+    occurred_on: '2026-02-28', occurred_at: '2026-02-27T19:30:00.000Z' });
+  await push([dateOnly, otherDay]);
+  const combinedDates = await payment(dateOnly.reference, { direction: 'incoming' });
+  assert.equal(combinedDates.occurred_on, dateOnly.occurred_on);
+  assert.equal(combinedDates.occurred_at, null);
+
+  const failedOnly = event('121212121285', { status: 'cancelled' });
+  const ambiguousBankEvidence = event(failedOnly.reference, { source: sourceB, status: 'unknown', account_suffix: null });
+  await push([failedOnly, ambiguousBankEvidence]);
+  assert.equal((await payment(failedOnly.reference)).payment_status, 'cancelled');
 
   const posted = event(pending.reference, { capture_key: pending.capture_key });
   const bankEvidence = event(pending.reference, { source: sourceB, status: 'debited_unresolved', debit: true, account_suffix: '1234' });
@@ -272,5 +321,63 @@ export async function exerciseUpi({ database, read, as, asRole, single, upload, 
   assert.equal(await balance(bank), 98_000);
   assert.equal(await as(alice, tx => single(tx, 'select balance_remaining_cents::int as value from debts where id=$1', [debt])), 4_500);
   assert.equal(await categorySpend(), 35_000);
-  console.log('Passed PostgreSQL UPI lifecycle, replay, owner isolation, atomic confirmation, statement deduplication, exact split, settlement, reversal, pending-debit reclassification, partial refunds, transfer and loan checks.');
+
+  const sharedVersion = () => as(alice, tx => single(tx,
+    "select coalesce(string_agg(id::text || ':' || payload,chr(10) order by id),'') as value from shared_activity")).then(digest);
+  const friendBill = { kind: 'bill', title: 'Friend paid a bill', amount: 11_321, paid: [{ person: friends[0], amount: 11_321 }],
+    shares: [{ person: 'self', amount: 11_321 }], account: null, category: null, event: null };
+  await upload(alice, 'upi-friend-paid-example', [{
+    table: 'shared_activity', op: 'PUT', id: randomUUID(),
+    data: { user_id: alice, occurred_at: at(sequence), payload: JSON.stringify(friendBill) },
+  }]);
+  const paidFriend = event('121212121243', { amount_cents: 11_321, party: 'Synthetic Friend' });
+  await push([paidFriend]);
+  const paidPlan = plan(await payment(paidFriend.reference), 'friend-out', { account_id: wallet });
+  paidPlan.shared_id = paidPlan.request_id;
+  paidPlan.shared_version = await sharedVersion();
+  paidPlan.shared_payload = JSON.stringify({ kind: 'settlement', title: 'Paid outstanding friend',
+    amount: 11_321, paid: [{ person: 'self', amount: 11_321 }], shares: [{ person: friends[0], amount: 11_321 }],
+    account: wallet, category: null, event: null });
+  paidPlan.postings[0].note += tag('shared-settlement', paidPlan.shared_id);
+  assert.equal((await review([paidPlan]))[0].status, 'confirmed');
+  assert.equal((await review([paidPlan]))[0].status, 'already_confirmed');
+  assert.equal(await balance(wallet), 191_179);
+  assert.equal(await categorySpend(), 35_000);
+
+  const splitCredit = event('121212121244', { kind: 'refund', status: 'refunded', direction: 'incoming', amount_cents: 12_000 });
+  await push([splitCredit]);
+  const splitReturn = plan(await payment(splitCredit.reference, { direction: 'incoming', kind: 'refund' }), 'split-refund', { category_id: food });
+  splitReturn.shared_id = splitReturn.request_id;
+  splitReturn.shared_version = await sharedVersion();
+  splitReturn.shared_payload = JSON.stringify({ ...sharePayload, kind: 'refund', title: 'Partial shared refund',
+    source: split.shared_id, amount: 12_000, paid: [{ person: 'self', amount: 12_000 }],
+    shares: sharePayload.shares.map(row => ({ ...row, amount: row.amount / 10 })) });
+  splitReturn.postings[0].note += tag('shared-cash', splitReturn.shared_id);
+  splitReturn.postings.push({ id: randomUUID(), account_id: null, category_id: food, type: 'income',
+    amount_cents: 3_500, note: tag('shared-refund', splitReturn.shared_id) });
+  await assert.rejects(review([{ ...splitReturn, postings: [splitReturn.postings[0], { ...splitReturn.postings[1], amount_cents: 3_501 }] }]), /personal share/i);
+  assert.equal(await balance(bank), 98_000);
+  await review([splitReturn]);
+  assert.equal(await balance(bank), 110_000);
+  assert.equal(await as(alice, tx => single(tx, 'select amount_cents::int as value from transactions where id=$1',
+    [splitReturn.postings[1].id])), 3_500);
+
+  const manualDebit = event('121212121246', { amount_cents: 2_171 });
+  await push([manualDebit]);
+  const originalDebit = await payment(manualDebit.reference);
+  const originalPlan = plan(originalDebit, 'expense');
+  await review([originalPlan]);
+  const manualCredit = event('121212121247', { source: sourceB, direction: 'incoming', status: 'unknown',
+    account_suffix: '1234', amount_cents: manualDebit.amount_cents });
+  await push([manualCredit]);
+  const creditRow = await payment(manualCredit.reference, { direction: 'incoming' });
+  const correction = plan(creditRow, 'reversal', { source_payment_id: originalDebit.id, neutralize_id: originalPlan.request_id });
+  correction.postings[0].note += tag('reconcile', 'UPI reversal') + tag('reversal-of', originalPlan.request_id);
+  await assert.rejects(review([correction]), /available evidence/);
+  await assert.rejects(review([{ ...correction, verified: true, source_payment_id: randomUUID() }]), /original debit is unavailable/i);
+  assert.equal((await review([{ ...correction, verified: true }]))[0].status, 'confirmed');
+  assert.equal((await review([{ ...correction, verified: true }]))[0].status, 'already_confirmed');
+  assert.equal((await payment(manualDebit.reference)).payment_status, 'reversed');
+  assert.equal(await balance(bank), 110_000);
+  console.log('Passed PostgreSQL UPI lifecycle, atomic ingest and confirmation, owner isolation, exact split, both friend settlement directions, refunds, reversals, transfer, loan and duplicate checks.');
 }

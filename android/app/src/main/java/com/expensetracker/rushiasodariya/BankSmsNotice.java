@@ -20,22 +20,23 @@ final class BankSmsNotice {
     private static final int MAX_LENGTH = 2400;
     private static final Pattern SENDER = rule("\\A(?:[A-Z]{2}-)?HDFCB[KN](?:-[A-Z])?\\z");
     private static final String HEADER = "\\A(?:Dear\\s+(?:Customer|Account\\s+Holder)\\s*[,.:!]?\\s*)?" +
-        "(?:(?:HDFC\\s+Bank\\s*[:!.-]|(?:HDFC\\s+Bank\\s+)?(?:UPI\\s+)?(?:(?:payment|transaction)\\s+)?(?:alert|update)\\s*[:!.-]?)\\s*)?";
+        "(?:(?:HDFC\\s+Bank\\s*[:!.-]|(?:HDFC\\s+Bank\\s+)?(?:UPI\\s+)?(?:(?:payment|transaction|credit|debit)\\s+)?(?:alert|update)\\s*[:!.-]?)\\s*)?";
     private static final String AMOUNT_LABEL = "(?:(?:amount|amt\\.?)\\s*:?\\s*)?";
     private static final String VERB = "(?<verb>sent|paid|debited|received|credited)\\b";
     private static final String ACCOUNT_LABEL = "(?:a/c|acct\\.?|account)";
     private static final String MASKED_ACCOUNT = "(?:your\\s+)?(?:HDFC\\s+Bank\\s+)?" + ACCOUNT_LABEL +
-        "\\s*(?:(?:no\\.?|number)\\s*)?(?:ending\\s+(?:in|with)\\s*|(?:[x*•]\\s*)+-?\\s*)(?<suffix>\\d{4})(?!\\d)";
-    private static final String COMPLETED = "(?:(?:was|has\\s+been)\\s+)?";
+        "\\s*(?:(?:no\\.?|number)\\s*)?(?:ending\\s+(?:(?:in|with)\\s+)?|(?:[x*•]\\s*)+-?\\s*)(?<suffix>\\d{4})(?!\\d)";
+    private static final String COMPLETED = "(?:(?:was|is|has\\s+been)\\s+)?";
     private static final String EXPLICIT_AMOUNT = "(?:(?:by|with|for|with\\s+an\\s+amount\\s+of)\\s+)?" + AMOUNT_LABEL +
         PaymentNotice.MONEY + "(?=\\s|[.,;]|$)";
-    private static final Pattern VERB_FIRST = rule(HEADER + VERB + "\\s+" + EXPLICIT_AMOUNT);
+    private static final Pattern VERB_FIRST = rule(HEADER + "(?:you\\s+(?:have\\s+)?)?" + VERB + "\\s+" + EXPLICIT_AMOUNT);
     private static final Pattern AMOUNT_FIRST = rule(HEADER + AMOUNT_LABEL + PaymentNotice.MONEY + "\\s+" + COMPLETED + VERB);
     private static final Pattern ACCOUNT_FIRST = rule(HEADER + MASKED_ACCOUNT + "\\s+" + COMPLETED + VERB + "\\s+" + EXPLICIT_AMOUNT);
     private static final Pattern ACCOUNT = rule("\\b(?<position>from|to|in|into)(?:\\s*[:=-]\\s*|\\s+)" + MASKED_ACCOUNT);
     private static final Pattern BANK_MOVEMENT = rule("\\b" + VERB + "(?s:.*?)\\b" + ACCOUNT_LABEL + "\\b|\\b" + ACCOUNT_LABEL + "\\b(?s:.*?)\\b(?:sent|paid|debited|received|credited)\\b");
     private static final Pattern BANK_AMOUNT = rule(PaymentNotice.MONEY);
-    private static final Pattern NON_POSTED = rule("\\b(?:failed|failure|declined|unsuccessful|pending|cancelled|canceled|reversal|reversed|refund(?:ed)?|not\\s+(?:(?:been|be)\\s+)?(?:debited|credited|sent|paid)|payment request|collect request|will be (?:debited|credited|sent|paid))\\b");
+    private static final Pattern PARENTHESIZED_UPI_REFERENCE = rule("\\(\\s*UPI\\s+(?!0{12}\\b)(\\d{12})\\s*\\)");
+    private static final Pattern NON_POSTED = rule("\\b(?:failed|failure|declined|unsuccessful|pending|cancelled|canceled|reversal|reversed|refund(?:ed)?|not\\s+(?:yet\\s+)?(?:(?:been|be)\\s+)?(?:debited|credited|sent|paid)|payment request|collect request|will be (?:debited|credited|sent|paid))\\b");
     private static final Pattern MESSAGE_COUNT = rule("\\A(?:new messages?|\\d+ new messages?)[.!]?\\z");
 
     record Alert(Result result, long postedAt) {}
@@ -96,6 +97,10 @@ final class BankSmsNotice {
         String[] time = PaymentNotice.transactionTime(message);
         String party = PaymentNotice.party(direction, message);
         String reference = PaymentNotice.paymentReference(message);
+        if (reference == null) {
+            Matcher bracketed = PARENTHESIZED_UPI_REFERENCE.matcher(message);
+            if (bracketed.find()) reference = bracketed.group(1);
+        }
         // A notification and its sender label are unverified evidence. The existing review
         // flow requires verification for unknown status and offers all applicable classifications.
         return new Result(new PaymentNotice.Payment(amount, direction, "payment", "unknown", false,

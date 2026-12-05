@@ -38,6 +38,9 @@ describe('UPI transaction review', () => {
     expect(optionsFor({ ...payment, payment_status: 'debited_unresolved' }, 'outgoing')).toEqual(['unresolved']);
     expect(optionsFor({ kind: 'refund', payment_status: 'refunded' }, 'incoming')).toEqual(['refund', 'split-refund']);
     expect(optionsFor({ kind: 'reversal', payment_status: 'reversed' }, 'incoming')).toEqual(['reversal']);
+    expect(optionsFor({ kind: 'payment', payment_status: 'unknown' }, 'incoming')).toEqual([
+      'income', 'cashback', 'borrowed', 'friend-in', 'loan-in', 'transfer', 'refund', 'split-refund', 'reversal',
+    ]);
     expect(needsAttention({ ...payment, review_status: 'confirmed' })).toBe(false);
     expect(needsAttention({ ...payment, review_status: 'later', review_after: '2026-12-05T00:00:00Z' },
       Date.parse('2026-12-04T00:00:00Z'))).toBe(false);

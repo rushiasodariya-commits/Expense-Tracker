@@ -91,6 +91,27 @@ public class CapturePipelineTest {
         assertEquals(PaymentNotice.Rejection.MULTIPLE_LINES, PaymentNotificationListener.readPayment(GPAY, digest).rejection());
     }
 
+    @Test public void acceptsStructuredLinesAndSkipsHiddenOrRepeatedPaymentBodies() {
+        var item = notice().setContentTitle("Payment received")
+            .setStyle(new Notification.InboxStyle().addLine("₹125.50").addLine("From: " + RECIPIENT).addLine("UPI Ref: 234567890123"))
+            .build();
+        var incoming = PaymentNotificationListener.readPayment(GPAY, item).payment();
+        assertNotNull(incoming);
+        assertEquals(Long.valueOf(12550), incoming.amount());
+        assertEquals("incoming", incoming.direction());
+        assertEquals(RECIPIENT, incoming.party());
+        assertEquals("234567890123", incoming.reference());
+
+        var hidden = notice().setContentTitle("Payment received").setContentText("Content hidden")
+            .setStyle(new Notification.BigTextStyle().bigText("₹125.50 received from " + RECIPIENT))
+            .build();
+        assertEquals(PaymentNotice.Rejection.NO_TEXT, PaymentNotificationListener.readPayment(GPAY, hidden).rejection());
+        var twoBodies = notice().setContentTitle("Payment received")
+            .setStyle(new Notification.InboxStyle().addLine("₹125.50 from " + RECIPIENT).addLine("₹125.50 from Another Friend"))
+            .build();
+        assertEquals(PaymentNotice.Rejection.MULTIPLE_LINES, PaymentNotificationListener.readPayment(GPAY, twoBodies).rejection());
+    }
+
     @Test public void acceptedPaymentUsesEncryptedOwnerQueueAndSanitizedDiagnostics() throws Exception {
         try (var store = new CaptureStore(context)) {
             store.bind(OWNER, System.currentTimeMillis() + 60_000);
@@ -189,6 +210,28 @@ public class CapturePipelineTest {
         assertNull(BankSmsNotice.read(personal, now, consent));
     }
 
+    @Test public void readsTheReportedCreditThroughBothMessagesLayouts() {
+        long now = System.currentTimeMillis();
+        String sender = "AD-HDFCBK-S";
+        String credit = "Credit Alert!\nRs.250.00 credited to HDFC Bank A/c XX1234\n" +
+            "on 05-12-26 from VPA *sample@okaxis (UPI\n123456789012)";
+        Person bank = new Person.Builder().setName(sender).build();
+        Person owner = new Person.Builder().setName("Fixture owner").build();
+        var google = notice().setStyle(new Notification.MessagingStyle(owner).addMessage(credit, now, bank)).build();
+        var samsung = notice().setWhen(now).setContentTitle(sender).setContentText("Credit Alert!")
+            .setStyle(new Notification.BigTextStyle().bigText(credit)).build();
+        for (var notification : new Notification[]{google, samsung}) {
+            var alert = BankSmsNotice.read(notification, now, now - 1000);
+            assertNotNull(alert);
+            var payment = alert.result().payment();
+            assertNotNull(payment);
+            assertEquals("incoming", payment.direction());
+            assertEquals("123456789012", payment.reference());
+            assertNull(payment.party());
+            assertEquals("unknown", payment.status());
+        }
+    }
+
     @Test public void smsRequiresSeparateConsentAndKeepsOnlyStructuredPaymentDetails() throws Exception {
         try (var store = new CaptureStore(context)) {
             store.bind(OWNER, System.currentTimeMillis() + 60_000);
@@ -241,11 +284,12 @@ public class CapturePipelineTest {
     @Test public void genuineAndroidSelfTestCallbackDoesNotEnterThePaymentQueue() throws Exception {
         assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyNotificationAccess")));
         androidConnectsTheGrantedListener();
-        try (var store = new CaptureStore(context)) {
+        try (var store = new CaptureStore(context); var activity = ActivityScenario.launch(MainActivity.class)) {
             store.bind(OWNER, System.currentTimeMillis() + 60_000);
             store.clear(OWNER);
             try {
                 store.configure(OWNER, new JSONObject().put("enabled", true).put("incoming", true).put("outgoing", true).put("bankSms", true));
+                activity.moveToState(Lifecycle.State.CREATED);
                 var completion = new CountDownLatch(1);
                 var result = new AtomicReference<String>();
                 InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
@@ -263,4 +307,42 @@ public class CapturePipelineTest {
             }
         }
     }
+
+    @Test public void offlineQueueSurvivesReopeningAndRespectsExpiredConsentAndDirection() throws Exception {
+        String messages = BankSmsNotice.SAMSUNG_MESSAGES;
+        var incoming = BankSmsNotice.parse("HDFCBK",
+            "INR 125.50 credited into A/C XX1234 from " + RECIPIENT).payment();
+        assertNotNull(incoming);
+        try (var store = new CaptureStore(context)) {
+            store.bind(OWNER, System.currentTimeMillis() + 60_000);
+            store.clear(OWNER);
+            var settings = new JSONObject().put("enabled", true).put("outgoing", true).put("bankSms", true);
+            store.configure(OWNER, settings);
+            long postedAt = System.currentTimeMillis();
+            assertEquals("direction_disabled", store.enqueue(OWNER, HDFC, messages, "synthetic-notice", postedAt, incoming).reason());
+            store.configure(OWNER, settings.put("incoming", true));
+            assertEquals("queued", store.enqueue(OWNER, HDFC, messages,
+                "synthetic-notice", System.currentTimeMillis(), incoming).state());
+            store.bind(OWNER, System.currentTimeMillis() - 1);
+        }
+        try (var reopened = new CaptureStore(context)) {
+            try {
+                var target = reopened.captureTarget(HDFC, messages, System.currentTimeMillis());
+                assertNotNull(target);
+                assertFalse(target.signedIn());
+                assertEquals("tracking_changed", reopened.enqueue(OWNER, HDFC, messages,
+                    "synthetic-next-notice", System.currentTimeMillis(), incoming).reason());
+                assertEquals(1, reopened.pending(OWNER).length());
+                assertEquals(0, reopened.pending(OWNER, 1).length());
+                reopened.bind(OTHER, System.currentTimeMillis() + 60_000);
+                assertThrows(IllegalStateException.class, () -> reopened.pending(OWNER, 0));
+                assertEquals(0, reopened.pending(OTHER).length());
+            } finally {
+                reopened.bind(OWNER, System.currentTimeMillis() + 60_000);
+                reopened.clear(OWNER);
+                reopened.bind(null, 0);
+            }
+        }
+    }
+
 }

@@ -59,7 +59,7 @@ interface ExpenseNativePlugin {
   configureCapture(options: CapturePreferences & { owner: string }): Promise<CaptureState>;
   notificationSettings(): Promise<void>;
   notificationSelfTest(): Promise<{ status: NotificationSelfTestStatus }>;
-  queuedPayments(options: { owner: string }): Promise<{ events: unknown[] }>;
+  queuedPayments(options: { owner: string; offset?: number }): Promise<{ events: unknown[] }>;
   acknowledgePayments(options: { owner: string; ids: string[] }): Promise<void>;
   clearCapture(options: { owner: string }): Promise<void>;
   addListener(event: 'authReturn' | 'captureChanged', listener: () => void): Promise<PluginListenerHandle>;

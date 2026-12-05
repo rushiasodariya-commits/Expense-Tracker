@@ -62,10 +62,11 @@ public class BankSmsNoticeTest {
 
     @Test public void acceptsIncomingAndOutgoingWithoutARepeatedBankName() {
         var credit = BankSmsNotice.parse("HDFCBK",
-            "Dear Customer,\nAmt. INR 125.50 credited in A/c **1234\nOn 04/12/26").payment();
+            "Dear Customer,\nAmt. INR 125.50 credited in A/c **1234\nOn 04/12/26.").payment();
         assertNotNull(credit);
         assertEquals("incoming", credit.direction());
         assertEquals("1234", credit.suffix());
+        assertEquals("2026-12-04", credit.day());
         assertNull(credit.reference());
         assertNull(credit.party());
 
@@ -74,6 +75,34 @@ public class BankSmsNoticeTest {
         assertNotNull(debit);
         assertEquals("outgoing", debit.direction());
         assertEquals("SAMPLE RECIPIENT", debit.party());
+    }
+
+    @Test public void detectsTheReportedHdfcCreditAlertFormat() {
+        var result = BankSmsNotice.parse("AD-HDFCBK-S", "Credit Alert!\n" +
+            "Rs.250.00 credited to HDFC Bank A/c XX1234\n" +
+            "on 05-12-26 from VPA *sample@okaxis (UPI\n" +
+            "123456789012)");
+        assertNull(result.rejection());
+        var payment = result.payment();
+        assertEquals("incoming", payment.direction());
+        assertEquals(Long.valueOf(25000), payment.amount());
+        assertEquals("1234", payment.suffix());
+        assertEquals("2026-12-05", payment.day());
+        assertNull(payment.occurredAt());
+        assertNull("A VPA alone is not a counterparty name", payment.party());
+        assertEquals("123456789012", payment.reference());
+        assertEquals("payment", payment.kind());
+        assertEquals("unknown", payment.status());
+        assertFalse(payment.debit());
+    }
+
+    @Test public void recognizesVerbFirstCreditWithAnExplicitAccountEnding() {
+        var result = BankSmsNotice.parse(SENDER,
+            "UPI credit alert: You received INR 125.50\nIn HDFC Bank account ending 1234\nFrom SAMPLE SENDER");
+        assertNotNull(result.payment());
+        assertEquals("incoming", result.payment().direction());
+        assertEquals("1234", result.payment().suffix());
+        assertEquals("SAMPLE SENDER", result.payment().party());
     }
 
     @Test public void amountAndMaskedBankAccountAreRequiredButOptionalDetailsStayEmpty() {
@@ -94,6 +123,7 @@ public class BankSmsNoticeTest {
         assertNull(BankSmsNotice.parse(SENDER, "Special offer from HDFC Bank for Rs.250.00").payment());
         assertNull(BankSmsNotice.parse(SENDER, "Payment request: " + OUTGOING).payment());
         assertNull(BankSmsNotice.parse(SENDER, OUTGOING + "\nPayment failed.").payment());
+        assertNull(BankSmsNotice.parse(SENDER, OUTGOING + "\nNot yet debited.").payment());
         assertEquals(PaymentNotice.Rejection.PRIVATE_CONTENT, BankSmsNotice.parse(SENDER,
             OUTGOING + "\nOTP 000000").rejection());
         assertEquals(PaymentNotice.Rejection.PRIVATE_CONTENT, BankSmsNotice.parse(SENDER,
