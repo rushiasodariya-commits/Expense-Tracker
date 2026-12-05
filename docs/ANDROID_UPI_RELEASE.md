@@ -2,6 +2,12 @@
 
 The Android app bundles the existing React UI. Release builds use the current Supabase and PowerSync workspace. The existing Netlify site serves the web app and PWA. Installation of the native app creates a separate local store that syncs the same owner’s cloud records after sign-in.
 
+## Expense Tracker 2.0.5
+
+Download the signed production APK and its SHA-256 file from the [GitHub release](https://github.com/rushiasodariya-commits/Expense-Tracker/releases/tag/v2.0.5). The APK is version code `20005`. To upgrade, open the file on Android and select **Update**. Keep the existing installation and use the same Google account. In **Accounts → Automatic Tracking**, verify notification access and the sources you want. Bank Transaction SMS Alerts requires separate opt-in and a supported default Messages app.
+
+For future Android releases, increment the version code and sign with the same production certificate. Verify a signed in-place update and record the APK checksum before publishing. The repository's Actions preview is for synthetic testing. The website follows the separate [GitHub and Netlify release process](NETLIFY_DEPLOYMENT.md).
+
 ## Installation and notification access
 
 1. Verify the APK’s SHA-256 and signing certificate against the release checkpoint. Transfer it to an Android 8 or later device and open it in a trusted file manager. Android may ask you to allow installation from that file manager. [Android installation controls](https://support.google.com/android/answer/9457058)

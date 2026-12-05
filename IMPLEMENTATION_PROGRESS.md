@@ -2,6 +2,12 @@
 
 ## Android UPI release
 
+### Expense Tracker 2.0.5 release
+
+The owner verified incoming and outgoing UPI alerts and the Transaction Inbox on a Samsung phone. The signed Android `20005` build is from `3dc19b0` and uses the existing release signer. Its SHA-256 is `aac9e13dc127e4cbde9b2f9dd66eab94e144c639ef5444597059065ac2d0a53d`. Android 15 accepted the signed update over `20004` and retained notification access. [Release and installation](docs/ANDROID_UPI_RELEASE.md) · [Tracking test matrix](docs/AUTOMATIC_TRACKING_TEST_MATRIX.md)
+
+Supabase recorded `00013_preserve_upi_bank_evidence` as `20261205182237`. The release checks preserved aggregate financial and Inbox fingerprints, the existing policies and the active PowerSync publication. A rolled-back synthetic probe verified that a matching app failure leaves HDFC evidence available for review, ingestion creates no ledger posting, and a second user cannot read or upload into the first workspace. The earlier migrations remain recorded. An encrypted schema rollback checkpoint and the existing encrypted data archive are preserved separately from source control.
+
 Updated 4 December 2026. Development branch is `feature/android-upi-inbox`. The rollback checkpoint is `b270f7a8d9cf4f238b67f16a9008c3b0c699d351`. GitHub default branch and the live Netlify release marker both reported that commit. The marker returned HTTP 200 and `Cache-Control: no-store`. GitHub's Netlify integration and branch deployment checks are already configured.
 
 | Block | Status |
