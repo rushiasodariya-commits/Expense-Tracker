@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { z } from 'zod';
 import { bindBrowserWorkspace, bindLegacyWorkspace, browserWorkspaceOwner, isInPlace, isMultiuser } from './lib/owner';
 import PwaUpdate from './components/PwaUpdate';
+import { expenseNative, nativeAndroid } from './lib/native';
 import './index.css';
 
 z.config({ jitless: true });
@@ -21,12 +22,17 @@ const queryClient = new QueryClient({
 
 const root = createRoot(document.getElementById('root')!);
 function renderWorkspace(workspace?: ReactNode) {
-  root.render(<StrictMode><PwaUpdate />{workspace}</StrictMode>);
+  root.render(<StrictMode>{!nativeAndroid && <PwaUpdate />}{workspace}</StrictMode>);
 }
 
 async function start() {
   if (isMultiuser) {
-    const { supabase } = await import('./lib/supabase/client');
+    const { supabase, finishNativeSignIn } = await import('./lib/supabase/client');
+    if (nativeAndroid) {
+      const finish = () => finishNativeSignIn().catch(() => window.dispatchEvent(new Event('expense-auth-failed')));
+      await expenseNative.addListener('authReturn', () => { void finish(); });
+      await finish();
+    }
     const { data } = await supabase.auth.getSession();
     bindBrowserWorkspace(data.session?.user.id);
     if (isInPlace && browserWorkspaceOwner) {

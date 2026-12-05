@@ -4,6 +4,8 @@ Expense Tracker is an offline-first personal finance app. It keeps an authorized
 
 See [GitHub and Netlify releases](docs/NETLIFY_DEPLOYMENT.md) for the production build, pull request checks, deployment previews and rollback.
 
+See [Android and UPI release](docs/ANDROID_UPI_RELEASE.md) for signed APK builds, Automatic Tracking, the Transaction Inbox and the release checklist.
+
 ## Preview with synthetic data
 
 Use Node.js 24 or later. From the folder containing `package.json`:

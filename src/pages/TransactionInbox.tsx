@@ -1,0 +1,416 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bell, X } from 'lucide-react';
+import { datedPosting } from '../lib/automation';
+import { useAccounts, useCategories } from '../lib/hooks/queries';
+import { ledgerTimezone, localDate, parseMinorUnits, readNote } from '../lib/ledger';
+import { paymentApps } from '../lib/native';
+import { useOwnerStore } from '../lib/ownerPreferences';
+import { friendLedger, saveFriend } from '../lib/planning/store';
+import { powerSync } from '../lib/powersync/db';
+import { memberAmount, refundShares, SELF } from '../lib/sharedMath';
+import { isRefundablePosting, refreshLedger, type Posting } from '../lib/transactions';
+import { captureAvailable, confirmedPayments, inboxAction, inboxKey, smartSuggestionsEnabled, useCaptureState, useInbox, useQueuedPayments } from '../lib/upi/inbox';
+import { confirmPayments, paymentDuplicates, type PaymentReview } from '../lib/upi/confirm';
+import { canBulkReview, classifications, inboxShares, optionsFor, paymentStatusLabels, type Classification, type InboxPayment } from '../lib/upi/model';
+import { suggestPayment, type FriendLedger, type NamedRecord } from '../lib/upi/suggestions';
+import './transaction-inbox.css';
+
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const showAmount = (cents: number | null) => cents === null ? 'Amount needed' : inr.format(cents / 100);
+const displayTime = new Intl.DateTimeFormat('en-IN', { timeZone: ledgerTimezone, dateStyle: 'medium', timeStyle: 'short' });
+const timeOfDay = new Intl.DateTimeFormat('en-GB', { timeZone: ledgerTimezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const minorText = (amount: number | null) => amount === null ? '' : (amount / 100).toFixed(2);
+const names = paymentApps as Record<string, string | undefined>;
+const emptyLedger: FriendLedger = { friends: [], debts: [], activity: [], balances: [] };
+type Suggestion = ReturnType<typeof suggestPayment>;
+type ReviewDraft = Omit<PaymentReview, 'classification'> & { classification: Classification | '' };
+
+function initialReview(payment: InboxPayment, suggested: Suggestion): ReviewDraft {
+  const detected = new Date(payment.last_posted_at);
+  return {
+    requestId: crypto.randomUUID(), classification: suggested.classification ?? '',
+    direction: payment.direction === 'incoming' ? 'incoming' : 'outgoing',
+    amount: minorText(payment.booked_amount_cents ?? payment.amount_cents), party: payment.party ?? '', account: suggested.account, otherAccount: '',
+    category: suggested.category, date: payment.occurred_on ?? localDate(detected),
+    time: payment.occurred_at ? timeOfDay.format(new Date(payment.occurred_at)) : '',
+    note: '', friend: suggested.friend, debt: suggested.debt, original: '', shares: [], shareMode: 'equal',
+    verified: false, distinct: false, existing: '',
+  };
+}
+
+function RecordSelect({ label, value, onChange, rows, empty = 'Choose one' }: {
+  label: string; value: string; onChange: (value: string) => void; rows: NamedRecord[]; empty?: string;
+}) {
+  return <label className="upi-field">
+    <span>{label}</span>
+    <select className="phase-field" aria-label={label} value={value} onChange={event => onChange(event.target.value)}>
+      <option value="">{empty}</option>
+      {rows.map(row => <option key={row.id} value={row.id}>{row.name || 'Unnamed'}</option>)}
+    </select>
+  </label>;
+}
+
+function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger, postings, previous, onClose, onSaved }: {
+  owner: string; payment: InboxPayment; suggested: Suggestion; accounts: NamedRecord[]; categories: NamedRecord[];
+  ledger: FriendLedger; postings: Posting[]; previous: InboxPayment[]; onClose: () => void; onSaved: (text: string) => Promise<void>;
+}) {
+  const client = useQueryClient();
+  const [draft, setDraft] = useState(() => initialReview(payment, suggested));
+  const [friendName, setFriendName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [directionChosen, setDirectionChosen] = useState(payment.direction !== 'unknown');
+  const amount = parseMinorUnits(draft.amount);
+  const dateReady = !!draft.date && !!draft.time;
+  const choices = directionChosen ? optionsFor(payment, draft.direction) : [];
+  const classification = draft.classification;
+  const canVerify = payment.payment_status === 'unknown' || payment.payment_status === 'pending' ||
+    payment.payment_status === 'debited_unresolved' || payment.direction !== draft.direction || classification === 'unresolved' ||
+    classification === 'reversal' && payment.kind === 'payment';
+  const split = classification === 'split';
+  const splitRefund = classification === 'split-refund';
+  const settlement = classification === 'friend-in' || classification === 'friend-out';
+  const lending = classification === 'lent' || classification === 'borrowed';
+  const loan = classification === 'loan-in' || classification === 'loan-out';
+  const reversal = classification === 'reversal';
+  const sign = draft.direction === 'incoming' ? 1 : -1;
+  const reversalCandidates = previous.filter(row => row.account_id === draft.account && row.posting_id && row.direction === 'outgoing' &&
+    row.payment_status !== 'reversed' && row.booked_amount_cents === amount &&
+    (!payment.related_payment_id || payment.related_payment_id === row.id));
+  const originalPayment = reversalCandidates.find(row => row.id === (draft.original || payment.related_payment_id));
+  const billSource = ledger.activity.find(row => row.id === (splitRefund ? draft.original : originalPayment?.ledger_group_id));
+  const duplicates = useQuery({
+    queryKey: ['transactions', 'upi-duplicates', owner, payment.id, draft.account, draft.direction, amount, draft.date, draft.time, draft.party],
+    enabled: !!amount && !!draft.account && dateReady && directionChosen,
+    queryFn: () => paymentDuplicates(owner, payment, draft.account, draft.direction, amount!, datedPosting(draft.date, draft.time), draft.party),
+    staleTime: 0,
+  });
+  const matches = duplicates.data ?? [];
+  const exact = matches.some(row => row.exact);
+  const update = (patch: Partial<typeof draft>) => {
+    setDraft(value => ({ ...value, ...patch }));
+    setError('');
+  };
+
+  async function act(action: 'later' | 'dismiss') {
+    setBusy(true);
+    setError('');
+    try {
+      await inboxAction(owner, action, payment);
+      await onSaved(action === 'later' ? 'Payment snoozed for a day.' : 'Payment dismissed.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update the payment.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      if (!classification || !directionChosen) throw new Error('Choose a payment direction and classification.');
+      if (!draft.existing && matches.length && (exact || !draft.distinct)) throw new Error('Review the possible duplicates first.');
+      const result = await confirmPayments(owner, [{ payment, draft: { ...draft, classification, originalPayment } }]);
+      await onSaved(result[0]?.status === 'linked' ? 'Linked to the existing ledger entry.' :
+        result[0]?.status === 'already_confirmed' ? 'This payment was already confirmed.' : 'Payment confirmed. Ledger sync will update the balances.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not confirm this payment.');
+      void client.invalidateQueries({ queryKey: inboxKey });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addFriend() {
+    setBusy(true);
+    setError('');
+    try {
+      const id = crypto.randomUUID();
+      await saveFriend(owner, id, friendName);
+      setFriendName('');
+      if (split) update({ shares: [...draft.shares, { person: id, value: '' }] });
+      else update({ friend: id });
+      await client.invalidateQueries({ queryKey: ['upi-review', owner] });
+      await client.invalidateQueries({ queryKey: ['planning'] });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not add this friend.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let personal: number | null = null;
+  let splitProblem = '';
+  if (split && amount && draft.shares.length) {
+    try { personal = memberAmount(inboxShares(amount, draft.shares, draft.shareMode), SELF); }
+    catch (cause) { splitProblem = cause instanceof Error ? cause.message : 'Check friend shares.'; }
+  }
+  let refundAllocation: ReturnType<typeof refundShares> | undefined;
+  if (amount && billSource) {
+    try {
+      refundAllocation = refundShares(billSource.entry,
+        ledger.activity.filter(row => row.entry.source === billSource.id).map(row => row.entry), amount);
+    } catch (cause) {
+      splitProblem = cause instanceof Error ? cause.message : 'Check the remaining refund amount.';
+    }
+  }
+
+  return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="phase-overlay" />
+      <Dialog.Content className="p-sheet upi-sheet">
+        <header className="phase-between">
+          <Dialog.Title>Review UPI payment</Dialog.Title>
+          <Dialog.Close className="phase-icon-button" aria-label="Close review" disabled={busy}><X size={19} /></Dialog.Close>
+        </header>
+        <Dialog.Description className="phase-muted">{paymentStatusLabels[payment.payment_status]} · {payment.sources.map(source => names[source] ?? 'Android').join(', ')}</Dialog.Description>
+        {payment.posting_id && payment.classification === 'unresolved' && <p className="phase-muted">
+          The debit is already recorded. Confirming updates its classification and keeps the original bank movement.
+        </p>}
+        <form onSubmit={submit} className="grid gap-3">
+          <fieldset disabled={busy} className="grid gap-3">
+            <RecordSelect label="Direction" value={directionChosen ? draft.direction : ''} onChange={value => {
+              setDirectionChosen(!!value);
+              update({ direction: value === 'incoming' ? 'incoming' : 'outgoing', classification: '',
+                original: '', existing: '', distinct: false, verified: false });
+            }} rows={[{ id: 'outgoing', name: 'Outgoing' }, { id: 'incoming', name: 'Incoming' }]} />
+            <label className="upi-field"><span>Amount (INR)</span>
+              <input className="phase-field" inputMode="decimal" value={draft.amount} onChange={event => update({ amount: event.target.value, existing: '', distinct: false })} />
+            </label>
+            <label className="upi-field"><span>Merchant or counterparty</span>
+              <input className="phase-field" maxLength={70} value={draft.party} onChange={event => update({ party: event.target.value })} />
+            </label>
+            <div className="phase-two">
+              <label className="upi-field"><span>Payment date</span><input className="phase-field" type="date" value={draft.date} max={localDate()}
+                onChange={event => update({ date: event.target.value, existing: '', distinct: false })} /></label>
+              <label className="upi-field"><span>Payment time (IST)</span><input className="phase-field" type="time" value={draft.time}
+                onChange={event => update({ time: event.target.value, existing: '', distinct: false })} /></label>
+            </div>
+            {!payment.occurred_at && <button type="button" className="phase-link self-start" onClick={() => {
+              const detected = new Date(payment.last_posted_at);
+              update({ date: localDate(detected), time: timeOfDay.format(detected), existing: '', distinct: false });
+            }}>Use notification date and time</button>}
+            <RecordSelect label={classification === 'transfer' ? (sign > 0 ? 'Destination account' : 'Source account') : 'Account'}
+              value={draft.account} rows={accounts} onChange={account => update({ account, original: '', existing: '', distinct: false })} />
+            {!!payment.account_suffix && <p className="phase-muted">Detected account ending {payment.account_suffix}</p>}
+            {suggested.reason && <p className="phase-muted">{suggested.reason}</p>}
+            <RecordSelect label="Classification" value={classification} rows={choices.map(id => ({ id, name: classifications[id] }))}
+              onChange={value => update({ classification: value as ReviewDraft['classification'], original: '', verified: false })} />
+            {['expense', 'income', 'cashback', 'split'].includes(classification) && <RecordSelect label="Category" rows={categories}
+              value={draft.category} empty="Uncategorized" onChange={category => update({ category })} />}
+            {classification === 'transfer' && <RecordSelect label={sign > 0 ? 'Source account' : 'Destination account'}
+              rows={accounts.filter(row => row.id !== draft.account)} value={draft.otherAccount} onChange={otherAccount => update({ otherAccount })} />}
+            {settlement && <RecordSelect label="Outstanding settlement" value={draft.friend} onChange={friend => update({ friend })}
+              rows={ledger.balances.filter(row => !row.id.startsWith('legacy:') && sign * row.shared > 0)
+                .map(row => ({ id: row.id, name: row.person + ' · ' + showAmount(Math.abs(row.shared)) }))} />}
+            {lending && <RecordSelect label="Friend" value={draft.friend} rows={ledger.friends} onChange={friend => update({ friend })}
+              empty="Use the entered counterparty" />}
+            {loan && <RecordSelect label="Outstanding loan" value={draft.debt} onChange={debt => update({ debt })}
+              rows={ledger.debts.filter(row => !row.settled_at && sign * row.balance_remaining_cents > 0)
+                .map(row => ({ id: row.id, name: row.borrower_name + ' · ' + showAmount(Math.abs(row.balance_remaining_cents)) }))} />}
+            {split && <>
+              <RecordSelect label="Splitting mode" value={draft.shareMode}
+                rows={[{ id: 'equal', name: 'Equal split' }, { id: 'individual', name: 'Individual shares' }]}
+                onChange={mode => update({ shareMode: mode === 'individual' ? 'individual' : 'equal' })} />
+              <RecordSelect label="Add an existing friend" value="" rows={ledger.friends.filter(row => draft.shares.every(share => share.person !== row.id))}
+                onChange={id => { if (id) update({ shares: [...draft.shares, { person: id, value: '' }] }); }} />
+              {draft.shares.map(share => {
+                const name = ledger.friends.find(row => row.id === share.person)?.name ?? 'New friend';
+                return <div key={share.person} className="phase-between upi-share">
+                  {draft.shareMode === 'individual' ? <label className="upi-field phase-grow">
+                    <span>{name} share (INR)</span>
+                    <input className="phase-field" inputMode="decimal" value={share.value} onChange={event => update({ shares: draft.shares.map(row =>
+                      row.person === share.person ? { ...row, value: event.target.value } : row) })} />
+                  </label> : <span>{name}</span>}
+                  <button type="button" className="phase-link" aria-label={'Remove ' + name} onClick={() => update({
+                    shares: draft.shares.filter(row => row.person !== share.person),
+                  })}>Remove</button>
+                </div>;
+              })}
+              {personal !== null && amount !== null && <p className="phase-muted">
+                Bank debit {showAmount(amount)} · Your expense {showAmount(personal)} · Friends owe {showAmount(amount - personal)}
+              </p>}
+            </>}
+            {(split || lending) && <div className="phase-between upi-share">
+              <label className="upi-field phase-grow"><span>New friend name</span>
+                <input className="phase-field" value={friendName} maxLength={80} onChange={event => setFriendName(event.target.value)} /></label>
+              <button type="button" className="phase-chip" disabled={!friendName.trim()} onClick={() => void addFriend()}>Add friend</button>
+            </div>}
+            {classification === 'refund' && <RecordSelect label="Original expense" value={draft.original} onChange={original => update({ original })}
+              rows={postings.filter(row => row.account_id === draft.account && isRefundablePosting(row)).map(row =>
+                ({ id: row.id, name: (readNote(row.note).text || 'Expense') + ' · ' + showAmount(row.amount_cents) + ' · ' + localDate(new Date(row.occurred_at)) }))} />}
+            {splitRefund && <RecordSelect label="Original split expense" value={draft.original} onChange={original => update({ original })}
+              rows={ledger.activity.filter(row => row.entry.kind === 'bill' && row.entry.account === draft.account).map(row =>
+                ({ id: row.id, name: row.entry.title + ' · ' + showAmount(row.entry.amount) }))} />}
+            {reversal && <RecordSelect label="Original confirmed debit" value={originalPayment?.id ?? ''}
+              onChange={original => update({ original })} rows={reversalCandidates.map(row =>
+                ({ id: row.id, name: (row.party || 'UPI debit') + ' · ' + showAmount(row.booked_amount_cents) }))} />}
+            {refundAllocation && <div className="phase-card grid gap-2">
+              <p>Personal expense decreases by {showAmount(memberAmount(refundAllocation.shares, SELF))}.</p>
+              {refundAllocation.ownerDelta.filter(row => row.amount !== 0).map(row => {
+                const friend = ledger.balances.find(value => value.id === row.person);
+                const net = (friend?.outstanding ?? 0) + row.amount;
+                return <p className="phase-muted" key={row.person}>{friend?.person ?? 'Friend'} after refund · {net === 0 ? 'settled' :
+                  net > 0 ? 'owes you ' + showAmount(net) : 'you owe ' + showAmount(-net)}</p>;
+              })}
+            </div>}
+            {splitProblem && <p className="phase-negative">{splitProblem}</p>}
+            {canVerify && <label className="flex gap-2">
+              <input type="checkbox" checked={draft.verified} onChange={event => update({ verified: event.target.checked })} />
+              {classification === 'unresolved' ? 'I verified that my bank deducted this amount.' : 'I verified this movement and its direction in my bank or payment app.'}
+            </label>}
+            <label className="upi-field"><span>Note</span>
+              <input className="phase-field" maxLength={480} value={draft.note} onChange={event => update({ note: event.target.value })} /></label>
+            {matches.length > 0 && <div className="phase-card grid gap-2">
+              <p className="phase-negative">{exact ? 'Matching transaction reference in the ledger' : 'Possible duplicate in the ledger'}</p>
+              {!reversal && <RecordSelect label="Link to an existing entry" value={draft.existing}
+                onChange={existing => update({ existing, distinct: false })}
+                rows={matches.filter(row => !exact || row.exact).map(row =>
+                  ({ id: row.id, name: (row.text || 'Ledger entry') + ' · ' + displayTime.format(new Date(row.date)) }))}
+                empty="Choose a ledger entry" />}
+              {!exact && !draft.existing && <label className="flex gap-2">
+                <input type="checkbox" checked={draft.distinct} onChange={event => update({ distinct: event.target.checked })} />
+                I checked the ledger and this is a separate movement.
+              </label>}
+            </div>}
+          </fieldset>
+          {error && <p className="phase-negative" role="alert">{error}</p>}
+          <div className="upi-actions">
+            <button className="phase-save" type="submit" disabled={busy || !classification || !draft.account || !dateReady ||
+              !amount || !!splitProblem || canVerify && !draft.verified}>{busy ? 'Saving…' : draft.existing ? 'Link entry' : 'Confirm payment'}</button>
+            <button className="phase-chip" type="button" disabled={busy} onClick={() => void act('later')}>Review later</button>
+            <button className="phase-link" type="button" disabled={busy} onClick={() => void act('dismiss')}>Dismiss</button>
+          </div>
+        </form>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+export default function TransactionInbox() {
+  const owner = useOwnerStore(state => state.owner);
+  const client = useQueryClient();
+  const inbox = useInbox();
+  const capture = useCaptureState();
+  const queue = useQueuedPayments();
+  const accounts = useAccounts(true).data ?? [];
+  const categories = useCategories().data ?? [];
+  const [selected, setSelected] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [failure, setFailure] = useState('');
+  const [asOf, setAsOf] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setAsOf(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const prior = useQuery({ queryKey: [...inboxKey, 'confirmed', owner], queryFn: () => confirmedPayments(owner), refetchOnWindowFocus: 'always' });
+  const data = useQuery({
+    queryKey: ['upi-review', owner],
+    queryFn: async () => ({
+      ledger: await friendLedger(powerSync, owner),
+      postings: await powerSync.getAll<Posting>('SELECT * FROM transactions WHERE user_id=? ORDER BY occurred_at DESC', [owner]),
+    }),
+  });
+  const rows = inbox.data ?? [];
+  const ledger = data.data?.ledger ?? emptyLedger;
+  const suggest = (payment: InboxPayment) => suggestPayment(payment, {
+    owner, accounts, categories, ledger, confirmed: prior.data ?? [], mappings: capture.data?.accounts ?? {},
+    enabled: captureAvailable ? capture.data?.suggestions ?? false : smartSuggestionsEnabled(owner),
+  });
+  const current = rows.find(row => row.id === selected);
+  const local = (queue.data ?? []).filter(row => row.status !== 'failed' && row.status !== 'cancelled');
+  const bulk = rows.filter(row => canBulkReview(row) && row.occurred_at && suggest(row).simple);
+  const selectedBulk = bulk.filter(row => chosen.includes(row.id));
+
+  async function saved(text: string) {
+    setNotice(text);
+    setSelected(null);
+    await Promise.all([client.invalidateQueries({ queryKey: inboxKey }), client.invalidateQueries({ queryKey: ['upi-review'] }), refreshLedger(client)]);
+  }
+
+  async function confirmBulk() {
+    setBusy(true);
+    setFailure('');
+    try {
+      const pairs = await Promise.all(selectedBulk.map(async payment => {
+        const prediction = suggest(payment);
+        const draft = initialReview(payment, prediction);
+        if (!draft.classification) throw new Error('Review the classification for this payment.');
+        const duplicates = await paymentDuplicates(owner, payment, draft.account, draft.direction, payment.amount_cents!,
+          datedPosting(draft.date, draft.time), draft.party);
+        if (duplicates.length) throw new Error('A selected payment may already be recorded. Review it individually.');
+        return { payment, draft: { ...draft, classification: draft.classification } };
+      }));
+      await confirmPayments(owner, pairs);
+      setChosen([]);
+      await saved('Selected payments confirmed.');
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : 'Could not confirm the selection.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="phase-page">
+    <header className="phase-header">
+      <Link to="/" className="phase-icon-button" aria-label="Back to Home"><ArrowLeft size={20} /></Link>
+      <div className="phase-grow"><h1>Transaction Inbox</h1>
+        <p className="phase-muted">Review detected UPI payments before adding them to your ledger.</p></div>
+      <Link to="/accounts" className="phase-icon-button" aria-label="Automatic Tracking settings"><Bell size={19} /></Link>
+    </header>
+    <div className="grid gap-3">
+      {notice && <p role="status">{notice}</p>}
+      {failure && <p role="alert" className="phase-negative">{failure}</p>}
+      {inbox.isError && <p className="phase-muted" role="status">Inbox sync is unavailable. <button className="phase-link" onClick={() => void inbox.refetch()}>Retry</button></p>}
+      {inbox.isPending && <p className="phase-muted" role="status">Loading payments…</p>}
+      {(rows.length > 0 || local.length > 0) &&
+        <p className="phase-muted">Recorded balances can differ from your bank while payments are awaiting review or reconciliation.</p>}
+      {!inbox.isPending && !inbox.isError && !rows.length && !local.length && <p className="phase-muted">No detected payments need review.</p>}
+      {local.map(row => <div className="phase-card phase-between" key={row.id}>
+        <div><strong>{row.party || 'UPI payment'}</strong><p className="phase-muted">{names[row.source]} · Waiting for sync</p></div>
+        <span className="phase-money">{showAmount(row.amount_cents)}</span>
+      </div>)}
+      {rows.map(row => {
+        const Icon = row.direction === 'incoming' ? ArrowDownLeft : row.direction === 'outgoing' ? ArrowUpRight : Bell;
+        const prediction = suggest(row);
+        const simple = bulk.some(item => item.id === row.id);
+        const accountName = accounts.find(item => item.id === prediction.account)?.name;
+        const categoryName = categories.find(item => item.id === prediction.category)?.name;
+        const held = row.review_after && Date.parse(row.review_after) > asOf;
+        const when = row.occurred_at ? displayTime.format(new Date(row.occurred_at)) :
+          (row.occurred_on ?? 'Notification ' + displayTime.format(new Date(row.last_posted_at)));
+        return <article className="phase-card upi-payment" key={row.id}>
+          <div className="phase-between upi-payment-heading">
+            <div className="flex items-center gap-2"><Icon size={19} aria-hidden="true" />
+              <strong>{row.party || 'Counterparty unknown'}</strong></div>
+            <span className={row.direction === 'incoming' ? 'phase-money phase-positive' : 'phase-money'}>{showAmount(row.amount_cents)}</span>
+          </div>
+          <p className="phase-muted">{when} · {row.sources.map(source => names[source] ?? 'Android').join(', ')}</p>
+          <p className={row.payment_status === 'debited_unresolved' || row.kind === 'reversal' ? 'phase-negative' : 'phase-muted'}>
+            {paymentStatusLabels[row.payment_status]}{held ? ' · Review later' : ''}{row.kind === 'reversal' ? ' · Reconciliation' : ''}
+          </p>
+          {prediction.classification && <p className="phase-muted">{[classifications[prediction.classification], accountName, categoryName].filter(Boolean).join(' · ')}</p>}
+          <div className="upi-actions">
+            <button type="button" className="phase-chip" onClick={() => { setNotice(''); setSelected(row.id); }}>Review</button>
+            {simple && <label className="flex gap-2"><input type="checkbox" checked={chosen.includes(row.id)} disabled={busy}
+              onChange={event => setChosen(ids => event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))} /> Select for bulk confirmation</label>}
+          </div>
+        </article>;
+      })}
+      {selectedBulk.length > 0 && <button type="button" className="phase-save self-start" disabled={busy || selectedBulk.length > 30}
+        onClick={() => void confirmBulk()}>Confirm {selectedBulk.length} selected {selectedBulk.length === 1 ? 'payment' : 'payments'}</button>}
+      {selectedBulk.length > 30 && <p className="phase-muted">Select up to 30 payments per confirmation.</p>}
+    </div>
+    {current && <PaymentSheet key={current.id + ':' + current.version} owner={owner} payment={current} suggested={suggest(current)} accounts={accounts}
+      categories={categories} ledger={ledger} postings={data.data?.postings ?? []}
+      previous={[...(prior.data ?? []), ...rows.filter(row => row.posting_id && !prior.data?.some(old => old.id === row.id))]}
+      onSaved={saved} onClose={() => setSelected(null)} />}
+  </div>;
+}

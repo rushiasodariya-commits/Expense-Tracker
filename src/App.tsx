@@ -12,6 +12,8 @@ import { browserWorkspaceOwner, demoOwnerId, isDemo, isMultiuser, uiSettingsKey 
 import { moveToTrash, refreshLedger, restoreTrash } from './lib/transactions';
 import { setSharedInbox, sharedInboxOwner } from './lib/shareInbox';
 import { statementImportEnabled } from './lib/statements/availability';
+import { expenseNative, nativeAndroid } from './lib/native';
+import { inboxAvailable, useNativeCaptureSync } from './lib/upi/inbox';
 import QuickEntry from './components/QuickEntry';
 import PrivacyLock from './components/PrivacyLock';
 
@@ -24,6 +26,7 @@ const Friends = lazy(() => import('./pages/Friends'));
 const Automation = lazy(() => import('./pages/Automation'));
 const StatementImport = statementImportEnabled ? lazy(() => import('./pages/StatementImport')) : null;
 const Reconciliation = lazy(() => import('./pages/Reconciliation'));
+const TransactionInbox = lazy(() => import('./pages/TransactionInbox'));
 const Subscriptions = lazy(() => import('./pages/Subscriptions'));
 const Trips = lazy(() => import('./pages/Trips'));
 const Savings = lazy(() => import('./pages/Savings'));
@@ -66,6 +69,8 @@ function Feedback() {
 
 function Workspace() {
   const preferences = useOwnerPreferences();
+  const workspaceOwner = useOwnerStore(state => state.owner);
+  useNativeCaptureSync(workspaceOwner);
   const { accentColor, isExpenseModalOpen, setExpenseModalOpen, quickRequest } = useUIStore();
   useEffect(() => {
     const system = window.matchMedia('(prefers-color-scheme: light)');
@@ -108,6 +113,7 @@ function Workspace() {
               <Route path="/automation" element={<Automation />} />
               {StatementImport && <Route path="/statements" element={<StatementImport />} />}
               <Route path="/reconciliation" element={<Reconciliation />} />
+              {inboxAvailable && <Route path="/inbox" element={<TransactionInbox />} />}
               <Route path="/subscriptions" element={<Subscriptions />} />
               <Route path="/trips" element={<Trips />} />
               <Route path="/savings" element={<Savings />} />
@@ -138,6 +144,7 @@ export default function App() {
     let active = true;
     let generation = 0;
     let sessionOwner: string | null = null;
+    let expiresAt = 0;
     let verifiedConnection = false;
     let switchingAccount = false;
     const connector = new SupabaseConnector();
@@ -185,6 +192,10 @@ export default function App() {
           }
         } catch { /* Keep the saved display preferences. */ }
       }
+      if (nativeAndroid) {
+        await expenseNative.bindOwner({ owner: allowed ? ownerId : null, expiresAt }).catch(() => {});
+        if (!active || attempt !== generation) return;
+      }
       setOwner(allowed ? ownerId ?? '' : '');
       if (!allowed) {
         hideWorkspace();
@@ -205,11 +216,17 @@ export default function App() {
       if (switchingAccount) return;
       const opened = open(sessionOwner);
       const attempt = generation;
-      void opened.catch(() => { if (active && attempt === generation) { hideWorkspace(); setStatus('blocked'); } });
+      void opened.catch(() => {
+        if (!active || attempt !== generation) return;
+        if (nativeAndroid) void expenseNative.bindOwner({ owner: null, expiresAt: 0 }).catch(() => {});
+        hideWorkspace();
+        setStatus('blocked');
+      });
     };
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (switchingAccount) return;
       const next = session?.user.id ?? null;
+      expiresAt = (session?.expires_at ?? 0) * 1000;
       if (isMultiuser && next !== browserWorkspaceOwner) {
         switchingAccount = true;
         generation++;
@@ -217,6 +234,7 @@ export default function App() {
         setStatus('loading');
         const oldWorkspace = browserWorkspaceOwner;
         const disableOldInbox = async () => {
+          if (nativeAndroid) await expenseNative.bindOwner({ owner: null, expiresAt: 0 });
           if (oldWorkspace && 'caches' in window && await sharedInboxOwner() === oldWorkspace) {
             await setSharedInbox(oldWorkspace, false);
           }
@@ -224,7 +242,12 @@ export default function App() {
         void disableOldInbox().catch(() => {}).finally(() => window.location.reload());
         return;
       }
-      if (event !== 'INITIAL_SESSION' && next === sessionOwner) return;
+      if (event !== 'INITIAL_SESSION' && next === sessionOwner) {
+        if (nativeAndroid && next && next === useOwnerStore.getState().owner) {
+          void expenseNative.bindOwner({ owner: next, expiresAt }).catch(() => {});
+        }
+        return;
+      }
       generation++;
       sessionOwner = next;
       const owner = useOwnerStore.getState().owner;

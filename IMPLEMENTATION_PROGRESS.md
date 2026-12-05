@@ -1,5 +1,44 @@
 # Expense Tracker implementation progress
 
+## Android UPI release
+
+### Expense Tracker 2.0.5 release
+
+The owner verified incoming and outgoing UPI alerts and the Transaction Inbox on a Samsung phone. The signed Android `20005` build is from `3dc19b0` and uses the existing release signer. Its SHA-256 is `aac9e13dc127e4cbde9b2f9dd66eab94e144c639ef5444597059065ac2d0a53d`. Android 15 accepted the signed update over `20004` and retained notification access. [Release and installation](docs/ANDROID_UPI_RELEASE.md) · [Tracking test matrix](docs/AUTOMATIC_TRACKING_TEST_MATRIX.md)
+
+Supabase recorded `00013_preserve_upi_bank_evidence` as `20261205182237`. The release checks preserved aggregate financial and Inbox fingerprints, the existing policies and the active PowerSync publication. A rolled-back synthetic probe verified that a matching app failure leaves HDFC evidence available for review, ingestion creates no ledger posting, and a second user cannot read or upload into the first workspace. The earlier migrations remain recorded. An encrypted schema rollback checkpoint and the existing encrypted data archive are preserved separately from source control.
+
+Updated 4 December 2026. Development branch is `feature/android-upi-inbox`. The rollback checkpoint is `b270f7a8d9cf4f238b67f16a9008c3b0c699d351`. GitHub default branch and the live Netlify release marker both reported that commit. The marker returned HTTP 200 and `Cache-Control: no-store`. GitHub's Netlify integration and branch deployment checks are already configured.
+
+| Block | Status |
+| --- | --- |
+| 1. Baseline and Android | Android preview and release candidate compiled. Native unit tests and Android lint passed. Google sign-in on a handset still needs verification. |
+| 2. Capture and Inbox | App allow-list, opt-in controls, encrypted local queue, payment-status transitions, and web and Android inbox are implemented. PostgreSQL fixtures passed capture replay, owner isolation and out-of-order reversal cases. |
+| 3. Classification and sync | PostgreSQL fixtures validate repeat confirmation, statement deduplication, paise allocation, settlement, late reversal, provisional debit reclassification, partial refunds, transfers and loan recovery. |
+| 4. Release | Signed APKs and checksums are in `android-artifacts/`. Local checks passed lint, TypeScript, 127 Vitest tests, Android lint and 10 parser tests, PostgreSQL rehearsals and the npm audit. Desktop and mobile browser fixtures passed inbox review, offline PWA upgrade and a desktop rollback. |
+
+The verified React checkout uses Supabase Google PKCE, owner-specific PowerSync SQLite stores, an atomic ledger upload RPC, separate shared cash and personal postings, loan and refund workflows, and statement identity metadata. The current dashboard uses `src/design-system.css`, and the Netlify build keeps the established PWA cache and storage scope.
+
+The native app has a separate application ID and wraps the same React sources. Its local assets ship with the APK. Google opens in the device browser and returns a PKCE authorization code. Android auth storage and capture storage use Android Keystore encryption. The installation uses its own local workspace and reconnects to the same authenticated Supabase workspace.
+
+The baseline passed lint, TypeScript, 116 unit tests, the fresh and in-place PostgreSQL rehearsals, and the statement integrity suite. The synthetic Netlify fixture build resolved 110 offline resources. The npm audit passed after pinning the Capacitor CLI's tar dependency to a patched version.
+
+Migrations 00011 and 00012 add an owner-scoped inbox, replay IDs, authenticated review endpoints and atomic confirmation of existing ledger records. Production still runs `b270f7a`. Owner-authorized Supabase access is required for the hosted migration rehearsal, production changes and exact Android OAuth callback. Physical-device capture, permission revocation and background behavior await a handset.
+
+The feature checkpoints are `1256d7f` for Android, `6b54c4d` for the inbox and ledger, and `b1bdfd9` for late-debit correction, regression fixtures, signing and the [Android release runbook](docs/ANDROID_UPI_RELEASE.md). The browser checkpoint preserves the same app sources and records the verified Home-to-Inbox path. The release signer uses the Windows account’s encrypted signing store. APK alignment, signature, package and version checks passed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `Expense-Tracker-2.0.0-release-candidate.apk` | `fb8ddd6865676f438d8241d09f6d035f1bc6b13ada0fee695f35503264c98930` |
+| `Expense-Tracker-2.0.0-preview.apk` | `9251c8d22bfae4fe855de0df72f9d1269a9fd8fc2663ff09f233fda92bff5ae0` |
+| Release signer certificate | `52c68231681f1147529e9d4c268a254f464d3752beb84376d49d043cb9cf18a0` |
+
+The local Netlify production build passed the release validator with 115 offline resources. The live release marker reported `b270f7a`, returned HTTP 200 with `no-store`, and the existing Supabase project reported Google sign-in enabled. Browser fixtures cover database and session retention, a queued offline write, and the reviewed ₹1,200 split into ₹350 personal expense and ₹850 receivables. [Draft PR #4](https://github.com/rushiasodariya-commits/Expense-Tracker/pull/4) includes the tested source. The [Netlify Deploy Preview](https://deploy-preview-4--jovial-pie-81292d.netlify.app/release.json) served the matching `8d222f5` checkpoint. The first Android Actions run found no SDK manager on the hosted image. The workflow now installs the checksum-verified command-line tools and required SDK components.
+
+Next release steps are to verify the draft PR and Netlify preview, run the hosted backend rehearsal, then confirm Android Google sign-in and the physical-device checklist. The tested native toolchain is Java 21, Gradle 8.14.3, SDK 36 and Build Tools 35.0.0 and 36.0.0. Keep production publishing and general APK distribution pending until those checks pass.
+
+## Previous release history
+
 Last updated 30 November 2026.
 
 | Phase | Status | Scope |

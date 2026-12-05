@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import { exerciseUpi } from './upi-postgres.mjs';
 
 const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 const database = new PGlite({ extensions: { pgcrypto } });
@@ -261,6 +262,7 @@ try {
   assert.deepEqual(await aliceLedger(), used);
   assert.deepEqual(await publication(), beforePublication);
   console.log('Passed PostgreSQL statement migration with a populated ledger, two-owner isolation, private receipt SQL, retry, balance caps, stale writes, immutability and guarded rollback.');
+  await exerciseUpi({ database, read, as, asRole, single, upload, alice, bob });
 } catch (error) {
   console.error(error.message);
   if (error.where) console.error(error.where);

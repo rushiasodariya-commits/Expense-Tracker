@@ -16,6 +16,8 @@ import type { LogicalPosting } from '../lib/transactions';
 import { useQuery } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
 import { statementImportEnabled } from '../lib/statements/availability';
+import { useInbox, useQueuedPayments } from '../lib/upi/inbox';
+import { needsAttention } from '../lib/upi/model';
 
 const FinancialInsights = lazy(() => import('../components/FinancialInsights'));
 const SavingsWidget = lazy(() => import('../components/SavingsWidget'));
@@ -56,6 +58,10 @@ export default function Dashboard() {
   const balance = useTotalLiquid();
   const month = useMonthlyCashflow();
   const friends = useFriends();
+  const inbox = useInbox();
+  const queued = useQueuedPayments();
+  const inboxCount = (inbox.data?.filter(payment => needsAttention(payment)).length ?? 0) +
+    (queued.data?.filter(payment => payment.status !== 'failed' && payment.status !== 'cancelled').length ?? 0);
   const preferences = useOwnerPreferences();
   const widgets = homeWidgets(preferences);
   const owner = useOwnerStore(state => state.owner);
@@ -104,6 +110,13 @@ export default function Dashboard() {
             </div>
             {(balance.isError || month.isError) && <p className="phase-muted">Could not load totals</p>}
           </div>
+          {inboxCount > 0 && <Link to="/inbox" className="phase-card phase-between">
+            <div>
+              <h2>Transaction Inbox</h2>
+              <p className="phase-muted">{inboxCount} {inboxCount === 1 ? 'payment needs' : 'payments need'} attention</p>
+            </div>
+            <Inbox size={20} aria-hidden="true" />
+          </Link>}
           <BudgetCard id={primary?.id ?? null} title={now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, month: 'long' }) + ' budget'} />
           <section className="phase-two phase-friend-cards" aria-label="Friends balances">
             {[true, false].map(receivable => {
