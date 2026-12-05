@@ -44,7 +44,7 @@ try {
         if (!(Test-Path -LiteralPath $store) -or !(Test-Path -LiteralPath $passwordFile)) {
             throw 'The original signing identity is missing. Restore it before signing an update.'
         }
-        $secured = Get-Content -LiteralPath $passwordFile -Raw | ConvertTo-SecureString
+        $secured = (Get-Content -LiteralPath $passwordFile -Raw).Trim() | ConvertTo-SecureString
         $loaded = New-Object System.Net.NetworkCredential('', $secured)
         $env:EXPENSE_ANDROID_SIGNING_PASSWORD = $loaded.Password
     }
