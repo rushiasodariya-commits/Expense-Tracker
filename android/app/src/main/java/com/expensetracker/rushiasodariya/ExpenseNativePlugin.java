@@ -169,6 +169,16 @@ public final class ExpenseNativePlugin extends Plugin {
         }
     }
 
+    @PluginMethod public void notificationSelfTest(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                CaptureListenerSelfTest.run(getContext(), status -> call.resolve(new JSObject().put("status", status)));
+            } catch (RuntimeException ignored) {
+                call.reject("The Android notification test could not start");
+            }
+        });
+    }
+
     @PluginMethod public void queuedPayments(PluginCall call) {
         try {
             call.resolve(new JSObject().put("events", store.pending(call.getString("owner"))));
@@ -199,7 +209,9 @@ public final class ExpenseNativePlugin extends Plugin {
     private JSObject captureStatus(String owner) throws Exception {
         JSONObject state = store.state(owner);
         boolean permission = PaymentNotificationListener.permitted(getContext());
-        state.put("permission", permission).put("connected", permission && PaymentNotificationListener.connected);
+        String messages = BankSmsNotice.defaultMessagesPackage(getContext());
+        state.put("permission", permission).put("connected", permission && PaymentNotificationListener.connected)
+            .put("bankSmsApp", messages == null ? JSONObject.NULL : messages);
         return JSObject.fromJSONObject(state);
     }
 }

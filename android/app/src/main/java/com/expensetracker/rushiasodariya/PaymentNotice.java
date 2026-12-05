@@ -17,7 +17,7 @@ final class PaymentNotice {
     enum Rejection {
         UNSUPPORTED_SOURCE, NO_TEXT, TEXT_TOO_LONG, PRIVATE_CONTENT, NON_PAYMENT, MISSING_DETAILS,
         CONFLICTING_AMOUNTS, CONFLICTING_DIRECTIONS, UNRECOGNIZED_STATUS, GROUP_SUMMARY, MULTIPLE_LINES,
-        UNREADABLE_NOTIFICATION
+        UNREADABLE_NOTIFICATION, BANK_ALERT_INCOMPLETE
     }
 
     record Result(Payment payment, Rejection rejection) {
@@ -26,7 +26,7 @@ final class PaymentNotice {
         }
     }
 
-    private static final String HDFC = "com.snapwork.hdfc";
+    static final String HDFC = "com.snapwork.hdfc";
     private static final String NEW_HDFC = "com.hdfcbank.android.now";
     private record Source(Pattern paymentContext, boolean bank) {}
     private record Amount(Long paise, boolean conflict) {}
@@ -39,7 +39,7 @@ final class PaymentNotice {
     );
     private static final Pattern PRIVATE = rule("\\b(?:otp|pin|mpin|passcode|password|verification code|authentication code|security code|sign[ -]?in|log[ -]?in|one[ -]time|do not share|code to verify)\\b");
     private static final Pattern IRRELEVANT = rule("\\b(?:collect request|payment request|requested|requests? (?:money|₹|rs\\b)|asked you|reminder|offer|up to|earn cashback|pay now|pre-approved|available limit|rewards? points)\\b");
-    private static final String MONEY = "(?:₹|\\bINR\\b|\\bRs\\.?\\s*)\\s*(\\d{1,3}(?:,\\d{2})*,\\d{3}(?:\\.\\d{1,2})?|\\d{1,10}(?:\\.\\d{1,2})?)(?![\\d,]|\\.\\d)";
+    static final String MONEY = "(?:₹|\\bINR\\b|\\bRs\\.?\\s*)\\s*(\\d{1,3}(?:,\\d{2})*,\\d{3}(?:\\.\\d{1,2})?|\\d{1,10}(?:\\.\\d{1,2})?)(?![\\d,]|\\.\\d)";
     private static final Pattern AMOUNT = rule(MONEY);
     private static final Pattern BALANCE_AMOUNT = rule("\\b(?:(?:avl\\.?|avail\\.?|available|remaining)\\s+)?bal(?:ance)?\\.?\\s*(?:is\\b\\s*)?[:=]?\\s*" + MONEY);
     private static final Pattern AMOUNT_TO_RECIPIENT = rule(MONEY + "\\s+(?:to|at)\\s+\\p{L}|\\bto\\s*:\\s*\\p{L}");
@@ -73,15 +73,14 @@ final class PaymentNotice {
     static Result parse(String sourceId, String text) {
         if (!supports(sourceId)) return Result.rejected(Rejection.UNSUPPORTED_SOURCE);
         Source source = SOURCES.get(sourceId);
-        String message = text.replace('\u00a0', ' ').replace('\u202f', ' ').replace('\u2007', ' ')
-            .replaceAll("[\\u200e\\u200f\\u2066-\\u2069]", "").strip();
+        String message = normalize(text);
         if (message.isEmpty()) return Result.rejected(Rejection.NO_TEXT);
         if (message.length() > 2400) return Result.rejected(Rejection.TEXT_TOO_LONG);
-        if (has(PRIVATE, message)) return Result.rejected(Rejection.PRIVATE_CONTENT);
+        if (privateContent(message)) return Result.rejected(Rejection.PRIVATE_CONTENT);
         if (has(IRRELEVANT, message) || !has(source.paymentContext(), message)) return Result.rejected(Rejection.NON_PAYMENT);
 
         String original = reference(ORIGINAL.matcher(message));
-        String ref = reference(REFERENCE.matcher(ORIGINAL.matcher(message).replaceAll(" ")));
+        String ref = paymentReference(message);
         Amount detectedAmount = amount(BALANCE_AMOUNT.matcher(message).replaceAll(" "));
         if (detectedAmount.conflict()) return Result.rejected(Rejection.CONFLICTING_AMOUNTS);
         Long amount = detectedAmount.paise();
@@ -124,7 +123,16 @@ final class PaymentNotice {
             time[0], time[1], confidence), null);
     }
 
-    private static Pattern rule(String pattern) {
+    static String normalize(String text) {
+        return text.replace('\u00a0', ' ').replace('\u202f', ' ').replace('\u2007', ' ')
+            .replaceAll("[\\u200e\\u200f\\u2066-\\u2069]", "").strip();
+    }
+
+    static boolean privateContent(String text) {
+        return has(PRIVATE, text);
+    }
+
+    static Pattern rule(String pattern) {
         return Pattern.compile(pattern, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     }
 
@@ -136,20 +144,28 @@ final class PaymentNotice {
         return matcher.find() && !matcher.group(1).equals("000000000000") ? matcher.group(1) : null;
     }
 
+    static String paymentReference(String message) {
+        return reference(REFERENCE.matcher(ORIGINAL.matcher(message).replaceAll(" ")));
+    }
+
+    static long minorUnits(String value) {
+        String[] units = value.replace(",", "").split("\\.", -1);
+        long paise = Long.parseLong(units[0]) * 100L;
+        return units.length == 1 ? paise : paise + Integer.parseInt(units[1]) * (units[1].length() == 1 ? 10 : 1);
+    }
+
     private static Amount amount(String message) {
         Matcher matcher = AMOUNT.matcher(message);
         Long found = null;
         while (matcher.find()) {
-            String[] units = matcher.group(1).replace(",", "").split("\\.", -1);
-            long paise = Long.parseLong(units[0]) * 100L;
-            if (units.length > 1) paise += Integer.parseInt(units[1]) * (units[1].length() == 1 ? 10 : 1);
+            long paise = minorUnits(matcher.group(1));
             if (paise <= 0 || paise > 999_999_999_999L || (found != null && found != paise)) return new Amount(null, true);
             found = paise;
         }
         return new Amount(found, false);
     }
 
-    private static String party(String direction, String message) {
+    static String party(String direction, String message) {
         if (direction.equals("unknown")) return null;
         String separator = direction.equals("incoming") ? "from" : "to|at";
         Matcher counterparty = rule("\\b(?:" + separator + ")\\s*:?\\s+(.{2,90}?)(?=\\s+(?:(?:with\\s+)?(?:upi|ref|rrn|utr|vpa)\\b|on\\s+\\d|using\\b|via\\b|successfully\\b|has been\\b)|[;\\r\\n]|\\.(?:\\s|$)|$)").matcher(message);
@@ -161,7 +177,7 @@ final class PaymentNotice {
         return null;
     }
 
-    private static String[] transactionTime(String text) {
+    static String[] transactionTime(String text) {
         Matcher date = DATE.matcher(text);
         if (!date.find()) return new String[2];
         try {

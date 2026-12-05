@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -56,16 +57,32 @@ public final class PaymentNotificationListener extends NotificationListenerServi
     @Override public void onNotificationPosted(StatusBarNotification posted) {
         if (!connected || posted == null) return;
         String packageName = posted.getPackageName();
-        String source = PaymentNotice.sourceForPackage(packageName);
+        if (getPackageName().equals(packageName)) {
+            CaptureListenerSelfTest.receive(posted);
+            return;
+        }
+        boolean bankSms = BankSmsNotice.isMessagesPackage(packageName) && Process.myUserHandle().equals(posted.getUser()) &&
+            packageName.equals(BankSmsNotice.defaultMessagesPackage(this));
+        String source = bankSms ? PaymentNotice.HDFC : PaymentNotice.sourceForPackage(packageName);
         if (source == null || !permitted(this)) return;
         long receivedAt = System.currentTimeMillis();
         boolean changed = false;
         try {
-            CaptureStore.CaptureTarget target = store.captureTarget(source, posted.getPostTime());
+            long postedAt = posted.getPostTime();
+            CaptureStore.CaptureTarget target = store.captureTarget(source, packageName, postedAt);
             if (target == null) return;
+            PaymentNotice.Result parsed;
+            if (bankSms) {
+                if (!target.signedIn()) return;
+                BankSmsNotice.Alert alert = BankSmsNotice.read(posted.getNotification(), postedAt, target.eligibleSince());
+                if (alert == null) return;
+                parsed = alert.result();
+                postedAt = alert.postedAt();
+            } else {
+                parsed = target.signedIn() ? readPayment(source, posted.getNotification()) : null;
+            }
             changed = true;
-            PaymentNotice.Result parsed = target.signedIn() ? readPayment(source, posted.getNotification()) : null;
-            CaptureStore.QueueResult outcome = queue(target, source, packageName, posted, parsed);
+            CaptureStore.QueueResult outcome = queue(target, source, packageName, posted.getKey(), postedAt, parsed);
             store.recordDiagnostic(target.owner(), source, packageName, receivedAt, parsed, outcome);
         } catch (Exception ignored) {
             CaptureStore.recordStorageProblem();
@@ -76,14 +93,14 @@ public final class PaymentNotificationListener extends NotificationListenerServi
     }
 
     private CaptureStore.QueueResult queue(CaptureStore.CaptureTarget target, String source, String packageName,
-                                          StatusBarNotification posted, PaymentNotice.Result parsed) {
+                                          String key, long postedAt, PaymentNotice.Result parsed) {
         if (parsed == null) return CaptureStore.QueueResult.skipped("session_expired");
         if (parsed.rejection() != null) {
             return CaptureStore.QueueResult.skipped(parsed.rejection().name().toLowerCase(Locale.ROOT));
         }
         if (!permitted(this)) return CaptureStore.QueueResult.skipped("access_revoked");
         try {
-            return store.enqueue(target.owner(), source, packageName, posted.getKey(), posted.getPostTime(), parsed.payment());
+            return store.enqueue(target.owner(), source, packageName, key, postedAt, parsed.payment());
         } catch (Exception ignored) {
             CaptureStore.recordStorageProblem();
             return CaptureStore.QueueResult.skipped("storage_unavailable");

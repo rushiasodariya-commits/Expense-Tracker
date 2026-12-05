@@ -1,0 +1,64 @@
+package com.expensetracker.rushiasodariya;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class BankSmsNoticeTest {
+    static final String SENDER = "VM-HDFCBK-T";
+    static final String OUTGOING = "Sent Rs.250.00\nFrom HDFC Bank A/C *1234\nTo SAMPLE RECIPIENT\nOn 05/12/26\nRef 123456789012";
+    static final String INCOMING = "Update: INR 1,250.50 was credited to your HDFC Bank A/c XX5678\nFrom SAMPLE SENDER\nOn 04/12/26\nUPI Ref: 123456789013";
+
+    @Test public void detectsHdfcDebitWithoutAssumingAClassification() {
+        var result = BankSmsNotice.parse(SENDER, OUTGOING);
+        assertNull(result.rejection());
+        var payment = result.payment();
+        assertEquals(Long.valueOf(25_000), payment.amount());
+        assertEquals("outgoing", payment.direction());
+        assertEquals("SAMPLE RECIPIENT", payment.party());
+        assertEquals("1234", payment.suffix());
+        assertEquals("123456789012", payment.reference());
+        assertEquals("2026-12-05", payment.day());
+        assertNull(payment.occurredAt());
+        assertEquals("payment", payment.kind());
+        assertEquals("unknown", payment.status());
+        assertFalse(payment.debit());
+    }
+
+    @Test public void detectsHdfcCreditWithTheAlternateSenderCode() {
+        var result = BankSmsNotice.parse("HX-HDFCBN-S", INCOMING);
+        assertNull(result.rejection());
+        var payment = result.payment();
+        assertEquals(Long.valueOf(125_050), payment.amount());
+        assertEquals("incoming", payment.direction());
+        assertEquals("5678", payment.suffix());
+        assertEquals("SAMPLE SENDER", payment.party());
+        assertEquals("2026-12-04", payment.day());
+        assertEquals("123456789013", payment.reference());
+        assertEquals("unknown", payment.status());
+    }
+
+    @Test public void amountAndMaskedBankAccountAreRequiredButOptionalDetailsStayEmpty() {
+        var payment = BankSmsNotice.parse("HDFCBK", "INR 15.50 debited from HDFC Bank A/C **1234. Bal INR 100.00").payment();
+        assertEquals(Long.valueOf(1_550), payment.amount());
+        assertNull(payment.reference());
+        assertNull(payment.party());
+        assertNull(payment.day());
+        assertNull(BankSmsNotice.parse(SENDER, "Sent Rs.250.00 to Sample Recipient").payment());
+        assertNull(BankSmsNotice.parse(SENDER, OUTGOING.replace("*1234", "1234567891234")).payment());
+        assertNull(BankSmsNotice.parse(SENDER, OUTGOING.replace("From HDFC", "To HDFC")).payment());
+    }
+
+    @Test public void discardsPersonalAlertsAuthenticationAndUnpostedMovements() {
+        assertNull(BankSmsNotice.parse("+910000000000", OUTGOING).payment());
+        assertNull(BankSmsNotice.parse("Example HDFCBK", OUTGOING).payment());
+        assertNull(BankSmsNotice.parse(SENDER, "Hello, can you send Rs.250 to Sample Recipient?").payment());
+        assertNull(BankSmsNotice.parse(SENDER, "Special offer from HDFC Bank for Rs.250.00").payment());
+        assertNull(BankSmsNotice.parse(SENDER, "Payment request: " + OUTGOING).payment());
+        assertNull(BankSmsNotice.parse(SENDER, OUTGOING + "\nPayment failed.").payment());
+        assertEquals(PaymentNotice.Rejection.PRIVATE_CONTENT, BankSmsNotice.parse(SENDER,
+            OUTGOING + "\nOTP 000000").rejection());
+        assertEquals(PaymentNotice.Rejection.PRIVATE_CONTENT, BankSmsNotice.parse(SENDER,
+            "Your authentication code is 000000.").rejection());
+        assertEquals(PaymentNotice.Rejection.NO_TEXT, BankSmsNotice.parse(SENDER, "Content hidden").rejection());
+    }
+}

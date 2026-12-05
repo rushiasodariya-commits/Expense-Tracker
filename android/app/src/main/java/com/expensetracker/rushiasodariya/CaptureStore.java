@@ -14,7 +14,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 final class CaptureStore extends SQLiteOpenHelper {
-    record CaptureTarget(String owner, boolean signedIn) {}
+    record CaptureTarget(String owner, boolean signedIn, long eligibleSince) {}
 
     record QueueResult(String state, String reason, String observationId) {
         static QueueResult skipped(String reason) {
@@ -76,9 +76,12 @@ final class CaptureStore extends SQLiteOpenHelper {
             prune();
             JSONObject diagnostic = diagnostic(owner);
             diagnostic.remove("observationId");
+            JSONObject preferences = config(owner);
+            preferences.remove("bankSmsSince");
+            preferences.put("bankSms", preferences.optBoolean("bankSms"));
             try (Cursor cursor = getReadableDatabase().rawQuery("SELECT count(*) FROM queue WHERE owner=?", new String[]{ ownerKey(owner) })) {
                 cursor.moveToFirst();
-                return config(owner).put("signedIn", session().optLong("expires") > System.currentTimeMillis())
+                return preferences.put("signedIn", session().optLong("expires") > System.currentTimeMillis())
                     .put("queued", cursor.getInt(0)).put("storageProblem", storageProblem)
                     .put("lastNotification", diagnostic.length() == 0 ? JSONObject.NULL : diagnostic);
             }
@@ -100,7 +103,8 @@ final class CaptureStore extends SQLiteOpenHelper {
             boolean incoming = wanted.optBoolean("incoming");
             boolean outgoing = wanted.optBoolean("outgoing");
             boolean enabled = wanted.optBoolean("enabled");
-            if (enabled && (sources.length() == 0 || (!incoming && !outgoing))) throw new IllegalArgumentException();
+            boolean bankSms = wanted.optBoolean("bankSms");
+            if (enabled && ((sources.length() == 0 && !bankSms) || (!incoming && !outgoing))) throw new IllegalArgumentException();
             JSONObject accounts = new JSONObject();
             JSONObject requestedAccounts = wanted.optJSONObject("accounts");
             if (requestedAccounts != null) {
@@ -114,24 +118,38 @@ final class CaptureStore extends SQLiteOpenHelper {
                     accounts.put(key, id);
                 }
             }
+            JSONObject previous = config(owner);
+            long now = System.currentTimeMillis();
+            long bankSmsSince = bankSms && previous.optBoolean("bankSms") && previous.optBoolean("enabled") && enabled
+                ? previous.optLong("bankSmsSince", now) : now;
             vault.set("capture_preferences_" + owner, new JSONObject().put("enabled", enabled).put("incoming", incoming)
                 .put("outgoing", outgoing).put("suggestions", wanted.optBoolean("suggestions")).put("sources", sources)
-                .put("accounts", accounts).toString());
+                .put("accounts", accounts).put("bankSms", bankSms).put("bankSmsSince", bankSmsSince).toString());
+            if (!bankSms && BankSmsNotice.isMessagesPackage(diagnostic(owner).optString("packageName"))) {
+                vault.set("capture_diagnostic_" + owner, null);
+            }
         }
     }
 
-    CaptureTarget captureTarget(String source, long posted) throws Exception {
+    CaptureTarget captureTarget(String source, String packageName, long posted) throws Exception {
         synchronized (LOCK) {
             if (!PaymentNotice.supports(source)) return null;
             JSONObject session = session();
             String owner = session.optString("owner");
-            if (!validOwner(owner) || posted < session.optLong("since") || !selected(config(owner), source)) return null;
-            return new CaptureTarget(owner, session.optLong("expires") > System.currentTimeMillis());
+            if (!validOwner(owner)) return null;
+            JSONObject preferences = config(owner);
+            if (!selected(preferences, source, packageName)) return null;
+            long since = session.optLong("since");
+            if (BankSmsNotice.isMessagesPackage(packageName)) {
+                since = Math.max(since, preferences.optLong("bankSmsSince", Long.MAX_VALUE));
+            }
+            return posted < since ? null : new CaptureTarget(owner, session.optLong("expires") > System.currentTimeMillis(), since);
         }
     }
 
-    private static boolean selected(JSONObject config, String source) {
+    private static boolean selected(JSONObject config, String source, String packageName) {
         if (!config.optBoolean("enabled")) return false;
+        if (BankSmsNotice.isMessagesPackage(packageName)) return PaymentNotice.HDFC.equals(source) && config.optBoolean("bankSms");
         JSONArray sources = config.optJSONArray("sources");
         if (sources == null) return false;
         for (int i = 0; i < sources.length(); i++) if (source.equals(sources.optString(i))) return true;
@@ -141,7 +159,7 @@ final class CaptureStore extends SQLiteOpenHelper {
     QueueResult enqueue(String owner, String source, String packageName, String notificationKey, long posted,
                         PaymentNotice.Payment payment) throws Exception {
         synchronized (LOCK) {
-            CaptureTarget target = captureTarget(source, posted);
+            CaptureTarget target = captureTarget(source, packageName, posted);
             if (target == null || !owner.equals(target.owner()) || !target.signedIn()) return QueueResult.skipped("tracking_changed");
             JSONObject config = config(owner);
             if ((!"incoming".equals(payment.direction()) && !config.optBoolean("outgoing")) ||
@@ -152,7 +170,9 @@ final class CaptureStore extends SQLiteOpenHelper {
                 vault.set("capture_device", device);
             }
             String ownerKey = ownerKey(owner);
-            String captureKey = hash(device + "|" + packageName + "|" + notificationKey);
+            // Messages may reuse one notification key for a whole conversation.
+            String instance = BankSmsNotice.isMessagesPackage(packageName) ? notificationKey + "|" + posted : notificationKey;
+            String captureKey = hash(device + "|" + packageName + "|" + instance);
             long now = System.currentTimeMillis();
             JSONObject event = new JSONObject().put("source", source).put("capture_key", captureKey)
                 .put("posted_at", Instant.ofEpochMilli(posted).toString())
@@ -195,7 +215,7 @@ final class CaptureStore extends SQLiteOpenHelper {
     void recordDiagnostic(String owner, String source, String packageName, long receivedAt, PaymentNotice.Result parsed,
                           QueueResult queued) throws Exception {
         synchronized (LOCK) {
-            if (!owner.equals(session().optString("owner")) || !selected(config(owner), source)) return;
+            if (!owner.equals(session().optString("owner")) || !selected(config(owner), source, packageName)) return;
             if (receivedAt < diagnostic(owner).optLong("receivedAt")) return;
             PaymentNotice.Payment payment = parsed == null ? null : parsed.payment();
             JSONObject data = new JSONObject().put("source", source).put("packageName", packageName)

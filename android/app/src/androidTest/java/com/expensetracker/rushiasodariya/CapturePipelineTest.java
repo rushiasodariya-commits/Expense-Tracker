@@ -1,12 +1,16 @@
 package com.expensetracker.rushiasodariya;
 
 import android.app.Notification;
+import android.app.Person;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.SystemClock;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -61,7 +65,7 @@ public class CapturePipelineTest {
                 var notification = notice().setContentTitle("UPI Debit")
                     .setContentText("INR 125.00 debited from a/c XX1234. Avl Bal INR 900.00").build();
                 var parsed = PaymentNotificationListener.readPayment(source, notification);
-                assertEquals(OWNER, store.captureTarget(source, posted).owner());
+                assertEquals(OWNER, store.captureTarget(source, CURRENT_HDFC, posted).owner());
                 var result = store.enqueue(OWNER, source, CURRENT_HDFC, "synthetic-notification", posted, parsed.payment());
                 assertEquals("queued", result.state());
                 assertEquals("duplicate", store.enqueue(OWNER, source, CURRENT_HDFC, "synthetic-notification", posted, parsed.payment()).state());
@@ -112,5 +116,110 @@ public class CapturePipelineTest {
             SystemClock.sleep(100);
         }
         assertTrue(PaymentNotificationListener.connected);
+    }
+
+    @Test public void messagingStyleUsesOnlyTheLatestVisibleBankMessage() {
+        long now = System.currentTimeMillis();
+        long consent = now - 1000;
+        Person bank = new Person.Builder().setName("VM-HDFCBK-T").build();
+        Person owner = new Person.Builder().setName("Fixture owner").build();
+        String debit = "Sent Rs.250.00\nFrom HDFC Bank A/C *1234\nTo TEST RECIPIENT\nRef 123456789012";
+        var conversation = new Notification.MessagingStyle(owner)
+            .addMessage("Unrelated fixture text", now - 1200, bank)
+            .addMessage(debit, now, bank);
+        var visible = notice().setStyle(conversation).build();
+        var captured = BankSmsNotice.read(visible, now, consent);
+        assertEquals("TEST RECIPIENT", captured.result().payment().party());
+        assertEquals(now, captured.postedAt());
+        assertNull(BankSmsNotice.read(visible, now, now + 1));
+
+        conversation.addMessage("Your sign-in code is 000000", now, bank);
+        assertNull(BankSmsNotice.read(notice().setStyle(conversation).build(), now, consent));
+        conversation.addMessage("Content hidden", now, bank);
+        var redacted = BankSmsNotice.read(notice().setStyle(conversation).build(), now, consent);
+        assertEquals(PaymentNotice.Rejection.NO_TEXT, redacted.result().rejection());
+        assertNull(redacted.result().payment());
+        assertNull(BankSmsNotice.read(notice().setGroup("bank").setGroupSummary(true).setStyle(conversation).build(), now, consent));
+
+        var samsung = notice().setWhen(now).setContentTitle("VM-HDFCBK-T").setContentText("New message")
+            .setStyle(new Notification.BigTextStyle().bigText(debit)).build();
+        assertEquals(Long.valueOf(25_000), BankSmsNotice.read(samsung, now, consent).result().payment().amount());
+        var personal = notice().setWhen(now).setContentTitle("Example Group").setContentText(debit).build();
+        assertNull(BankSmsNotice.read(personal, now, consent));
+    }
+
+    @Test public void smsRequiresSeparateConsentAndKeepsOnlyStructuredPaymentDetails() throws Exception {
+        try (var store = new CaptureStore(context)) {
+            store.bind(OWNER, System.currentTimeMillis() + 60_000);
+            store.clear(OWNER);
+            try {
+                var settings = new JSONObject().put("enabled", true).put("incoming", true).put("outgoing", true)
+                    .put("sources", new JSONArray().put(HDFC));
+                store.configure(OWNER, settings);
+                String messages = BankSmsNotice.GOOGLE_MESSAGES;
+                assertFalse(store.state(OWNER).getBoolean("bankSms"));
+                assertNotNull(store.captureTarget(HDFC, CURRENT_HDFC, System.currentTimeMillis()));
+                assertNull(store.captureTarget(HDFC, messages, System.currentTimeMillis()));
+
+                store.configure(OWNER, settings.put("bankSms", true).put("sources", new JSONArray()));
+                assertTrue(store.state(OWNER).getBoolean("bankSms"));
+                assertNull(store.captureTarget(HDFC, messages, System.currentTimeMillis() - 1000));
+                long posted = System.currentTimeMillis();
+                assertNotNull(store.captureTarget(HDFC, messages, posted));
+                assertNotNull(store.captureTarget(HDFC, BankSmsNotice.SAMSUNG_MESSAGES, posted));
+                assertNull(store.captureTarget(HDFC, CURRENT_HDFC, posted));
+
+                var parsed = BankSmsNotice.parse("VM-HDFCBK-T",
+                    "Sent Rs.250.00\nFrom HDFC Bank A/C *1234\nTo TEST RECIPIENT\nRef 123456789012");
+                var queued = store.enqueue(OWNER, HDFC, messages, "synthetic-thread", posted, parsed.payment());
+                assertEquals("queued", queued.state());
+                store.recordDiagnostic(OWNER, HDFC, messages, posted, parsed, queued);
+                var latest = store.state(OWNER).getJSONObject("lastNotification");
+                assertEquals("unknown", latest.getString("parsedStatus"));
+                assertFalse(latest.toString().contains("123456789012"));
+                assertFalse(latest.toString().contains("TEST RECIPIENT"));
+                var data = store.pending(OWNER).getJSONObject(0);
+                assertEquals(HDFC, data.getString("source"));
+                assertEquals("123456789012", data.getString("reference"));
+                assertFalse(data.toString().contains("VM-HDFCBK-T"));
+                assertFalse(data.toString().contains("Sent Rs"));
+                assertEquals("duplicate", store.enqueue(OWNER, HDFC, messages, "synthetic-thread", posted, parsed.payment()).state());
+                var next = store.enqueue(OWNER, HDFC, messages, "synthetic-thread", posted + 1, parsed.payment());
+                assertNotEquals(queued.observationId(), next.observationId());
+                assertNotEquals(data.getString("capture_key"), store.pending(OWNER).getJSONObject(1).getString("capture_key"));
+                store.configure(OWNER, settings.put("bankSms", false).put("sources", new JSONArray().put(HDFC)));
+                assertNull(store.captureTarget(HDFC, messages, System.currentTimeMillis()));
+                assertTrue(store.state(OWNER).isNull("lastNotification"));
+            } finally {
+                store.clear(OWNER);
+                store.bind(null, 0);
+            }
+        }
+    }
+
+    @Test public void genuineAndroidSelfTestCallbackDoesNotEnterThePaymentQueue() throws Exception {
+        assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyNotificationAccess")));
+        androidConnectsTheGrantedListener();
+        try (var store = new CaptureStore(context)) {
+            store.bind(OWNER, System.currentTimeMillis() + 60_000);
+            store.clear(OWNER);
+            try {
+                store.configure(OWNER, new JSONObject().put("enabled", true).put("incoming", true).put("outgoing", true).put("bankSms", true));
+                var completion = new CountDownLatch(1);
+                var result = new AtomicReference<String>();
+                InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                    CaptureListenerSelfTest.run(context, status -> {
+                        result.set(status);
+                        completion.countDown();
+                    }));
+                assertTrue(completion.await(10, TimeUnit.SECONDS));
+                assertEquals("delivered", result.get());
+                assertEquals(0, store.pending(OWNER).length());
+                assertTrue(store.state(OWNER).isNull("lastNotification"));
+            } finally {
+                store.clear(OWNER);
+                store.bind(null, 0);
+            }
+        }
     }
 }

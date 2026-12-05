@@ -9,6 +9,10 @@ The Android app bundles the existing React UI. Release builds use the current Su
 3. Open **Accounts → Automatic Tracking**. Select the payment apps and directions you want to track. Select **Manage Android notification access**, grant access to Expense Tracker, then turn on automatic tracking in the app. If Android restricts the setting on a sideloaded build, review its app-specific instructions for trusted apps. [Android restricted settings](https://support.google.com/android/answer/12623953)
 4. Verify that status says **Listening for selected payments**. Use account mappings for convenience and verify the suggested details in the inbox. On the web, use **Accounts → Automatic Tracking → Transaction Inbox**.
 
+Enable **Bank Transaction SMS Alerts** under Automatic Tracking to capture recognizable HDFC debit and credit alerts from the default Google Messages or Samsung Messages app. The setting starts off for each workspace. It uses the notification fields Android delivers, recognizes the bank sender format and transaction details together, and discards masked, unrelated and authentication messages on the device. The Inbox requires verification before recording a bank-alert-only movement. Compatible alerts with the same UPI reference merge through the existing Inbox. Possible duplicates without a shared reference still require review. [Android notification privacy](https://developer.android.com/about/versions/15/behavior-changes-all#otp-redaction)
+
+**Run listener self-test** sends a brief local notification to verify the Android callback. It creates no Inbox or financial entry. On Android 13 or newer, Expense Tracker needs permission to post its own notification for this optional test. Payment capture uses the existing notification listener access. [Notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission)
+
 The preview APK uses the `com.expensetracker.rushiasodariya.preview` Android identity and synthetic demo data. The release candidate uses `com.expensetracker.rushiasodariya` and the configured cloud workspace. The two packages have separate Android storage.
 
 ## Build and sign

@@ -3,13 +3,19 @@ import type { Observation } from './upi/model';
 
 export const nativeAndroid = import.meta.env.MODE.startsWith('android-') && Capacitor.getPlatform() === 'android';
 export const androidCallback = 'com.expensetracker.rushiasodariya://auth/callback';
+export const hdfcCaptureSource = 'com.snapwork.hdfc';
+
+export const bankSmsApps = {
+  'com.google.android.apps.messaging': 'Google Messages',
+  'com.samsung.android.messaging': 'Samsung Messages',
+} as const;
 
 export const paymentApps = {
   'com.google.android.apps.nbu.paisa.user': 'Google Pay',
   'com.phonepe.app': 'PhonePe',
   'net.one97.paytm': 'Paytm',
   'in.org.npci.upiapp': 'BHIM',
-  'com.snapwork.hdfc': 'HDFC Bank',
+  [hdfcCaptureSource]: 'HDFC Bank',
 } as const;
 
 export type CapturePreferences = {
@@ -17,6 +23,7 @@ export type CapturePreferences = {
   incoming: boolean;
   outgoing: boolean;
   suggestions: boolean;
+  bankSms: boolean;
   sources: string[];
   accounts: Record<string, string>;
 };
@@ -27,6 +34,7 @@ export type CaptureState = CapturePreferences & {
   signedIn: boolean;
   queued: number;
   storageProblem: boolean;
+  bankSmsApp: keyof typeof bankSmsApps | null;
   lastNotification: {
     source: keyof typeof paymentApps;
     packageName: string;
@@ -38,6 +46,8 @@ export type CaptureState = CapturePreferences & {
   } | null;
 };
 
+export type NotificationSelfTestStatus = 'delivered' | 'listener_off' | 'notifications_off' | 'timed_out' | 'busy';
+
 interface ExpenseNativePlugin {
   authGet(options: { key: string }): Promise<{ value: string | null }>;
   authSet(options: { key: string; value: string | null }): Promise<void>;
@@ -47,6 +57,7 @@ interface ExpenseNativePlugin {
   captureState(options: { owner: string }): Promise<CaptureState>;
   configureCapture(options: CapturePreferences & { owner: string }): Promise<CaptureState>;
   notificationSettings(): Promise<void>;
+  notificationSelfTest(): Promise<{ status: NotificationSelfTestStatus }>;
   queuedPayments(options: { owner: string }): Promise<{ events: unknown[] }>;
   acknowledgePayments(options: { owner: string; ids: string[] }): Promise<void>;
   clearCapture(options: { owner: string }): Promise<void>;

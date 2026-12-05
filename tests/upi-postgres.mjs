@@ -89,6 +89,36 @@ export async function exerciseUpi({ database, read, as, asRole, single, upload, 
   assert.equal(await as(bob, tx => single(tx, 'select count(*)::int as value from upi_payments')), 0);
   await assert.rejects(review([plan(await payment(pending.reference), 'expense')], bob), /unavailable/);
 
+  // Both notification paths report the same payment reference. A bank SMS alone
+  // stays unverified, including after a lost acknowledgement and replay.
+  for (const [reference, direction, classification] of [
+    ['121212121280', 'outgoing', 'expense'],
+    ['121212121281', 'incoming', 'income'],
+  ]) {
+    const sms = event(reference, { source: sourceB, direction, status: 'unknown', confidence: 65,
+      amount_cents: 25_000, party: 'Synthetic Peer', account_suffix: '1234' });
+    const app = event(reference, { direction, amount_cents: sms.amount_cents, party: sms.party });
+    if (direction === 'outgoing') {
+      assert.deepEqual(await push([sms, sms]), [sms.id, sms.id]);
+      const unverified = await payment(reference, { direction });
+      assert.equal(unverified.payment_status, 'unknown');
+      assert.equal(unverified.debit_observed, false);
+      assert.equal(unverified.review_status, 'unreviewed');
+      await assert.rejects(review([plan(unverified, classification)]), /available evidence/);
+    } else {
+      await push([app]);
+    }
+    const ordered = direction === 'outgoing' ? [app, sms] : [sms, app];
+    assert.deepEqual(await push(ordered), ordered.map(item => item.id));
+    const combined = await payment(reference, { direction });
+    assert.equal(combined.payment_status, 'successful');
+    assert.equal(combined.account_suffix, '1234');
+    assert.deepEqual(new Set(combined.sources), new Set([sourceA, sourceB]));
+    assert.equal(await as(alice, tx => single(tx, 'select count(*)::int as value from upi_payments where reference=$1', [reference])), 1);
+    assert.equal(await payment(reference, { direction, owner: bob }), undefined);
+  }
+  assert.equal((await ownedLedger()).length, 0);
+
   const posted = event(pending.reference, { capture_key: pending.capture_key });
   const bankEvidence = event(pending.reference, { source: sourceB, status: 'debited_unresolved', debit: true, account_suffix: '1234' });
   await push([bankEvidence, posted, pending, posted]);
