@@ -55,13 +55,13 @@ public final class PaymentNotificationListener extends NotificationListenerServi
     }
 
     @Override public void onNotificationPosted(StatusBarNotification posted) {
-        if (!connected || posted == null) return;
+        if (!connected || posted == null || !Process.myUserHandle().equals(posted.getUser())) return;
         String packageName = posted.getPackageName();
         if (getPackageName().equals(packageName)) {
             CaptureListenerSelfTest.receive(posted);
             return;
         }
-        boolean bankSms = BankSmsNotice.isMessagesPackage(packageName) && Process.myUserHandle().equals(posted.getUser()) &&
+        boolean bankSms = BankSmsNotice.isMessagesPackage(packageName) &&
             packageName.equals(BankSmsNotice.defaultSmsPackage(this));
         String source = bankSms ? PaymentNotice.HDFC : PaymentNotice.sourceForPackage(packageName);
         if (source == null || !permitted(this)) return;
@@ -116,6 +116,10 @@ public final class PaymentNotificationListener extends NotificationListenerServi
         Bundle extras = notification.extras;
         if (extras == null) return PaymentNotice.Result.rejected(PaymentNotice.Rejection.NO_TEXT);
         try {
+            if (PaymentNotice.redacted(extras.getCharSequence(Notification.EXTRA_TITLE)) ||
+                PaymentNotice.redacted(extras.getCharSequence(Notification.EXTRA_TEXT))) {
+                return PaymentNotice.Result.rejected(PaymentNotice.Rejection.NO_TEXT);
+            }
             Set<String> fields = new LinkedHashSet<>();
             for (String key : new String[]{ Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG,
                 Notification.EXTRA_BIG_TEXT, Notification.EXTRA_TEXT }) {
@@ -128,7 +132,11 @@ public final class PaymentNotificationListener extends NotificationListenerServi
                 Set<String> distinctLines = new LinkedHashSet<>();
                 for (CharSequence line : lines) {
                     if (!addField(distinctLines, line)) return PaymentNotice.Result.rejected(PaymentNotice.Rejection.TEXT_TOO_LONG);
-                    if (distinctLines.size() > 1) return PaymentNotice.Result.rejected(PaymentNotice.Rejection.MULTIPLE_LINES);
+                }
+                // A single payment may split its amount, recipient and reference across lines.
+                // Multiple independent bodies can include different transactions even if their amounts match.
+                if (distinctLines.size() > 1 && distinctLines.stream().filter(line -> !PaymentNotice.supplementalLine(line)).count() != 1) {
+                    return PaymentNotice.Result.rejected(PaymentNotice.Rejection.MULTIPLE_LINES);
                 }
                 fields.addAll(distinctLines);
             }
@@ -141,7 +149,7 @@ public final class PaymentNotificationListener extends NotificationListenerServi
     private static boolean addField(Set<String> fields, CharSequence value) {
         if (value == null) return true;
         if (value.length() > 2400) return false;
-        String text = value.toString().strip();
+        String text = PaymentNotice.normalize(value.toString());
         if (!text.isEmpty()) fields.add(text);
         return true;
     }

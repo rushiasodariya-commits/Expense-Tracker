@@ -5,8 +5,6 @@ import android.content.Context;
 import android.os.Bundle;
 import android.provider.Telephony;
 import androidx.core.app.NotificationCompat;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,13 +19,23 @@ final class BankSmsNotice {
     static final String SAMSUNG_MESSAGES = "com.samsung.android.messaging";
     private static final int MAX_LENGTH = 2400;
     private static final Pattern SENDER = rule("\\A(?:[A-Z]{2}-)?HDFCB[KN](?:-[A-Z])?\\z");
-    private static final String HEADER = "\\A(?:(?:HDFC\\s+Bank\\s+)?(?:UPI\\s+)?(?:(?:payment|transaction)\\s+)?(?:alert|update)\\s*[:!.-]?\\s*)?";
+    private static final String HEADER = "\\A(?:Dear\\s+(?:Customer|Account\\s+Holder)\\s*[,.:!]?\\s*)?" +
+        "(?:(?:HDFC\\s+Bank\\s*[:!.-]|(?:HDFC\\s+Bank\\s+)?(?:UPI\\s+)?(?:(?:payment|transaction)\\s+)?(?:alert|update)\\s*[:!.-]?)\\s*)?";
+    private static final String AMOUNT_LABEL = "(?:(?:amount|amt\\.?)\\s*:?\\s*)?";
     private static final String VERB = "(?<verb>sent|paid|debited|received|credited)\\b";
-    private static final Pattern VERB_FIRST = rule(HEADER + VERB + "\\s+(?:by\\s+)?" + PaymentNotice.MONEY + "(?=\\s|[.,;]|$)");
-    private static final Pattern AMOUNT_FIRST = rule(HEADER + PaymentNotice.MONEY + "\\s+(?:(?:was|has\\s+been)\\s+)?" + VERB);
-    private static final Pattern ACCOUNT = rule("\\b(from|to|in|into)\\s+(?:your\\s+)?HDFC\\s+Bank\\s+(?:a/c|acct\\.?|account)\\s*(?:(?:no\\.?|number)\\s*)?(?:ending\\s+(?:in|with)\\s*|(?:[x*•]\\s*)+)(\\d{4})(?!\\d)");
+    private static final String ACCOUNT_LABEL = "(?:a/c|acct\\.?|account)";
+    private static final String MASKED_ACCOUNT = "(?:your\\s+)?(?:HDFC\\s+Bank\\s+)?" + ACCOUNT_LABEL +
+        "\\s*(?:(?:no\\.?|number)\\s*)?(?:ending\\s+(?:in|with)\\s*|(?:[x*•]\\s*)+-?\\s*)(?<suffix>\\d{4})(?!\\d)";
+    private static final String COMPLETED = "(?:(?:was|has\\s+been)\\s+)?";
+    private static final String EXPLICIT_AMOUNT = "(?:(?:by|with|for|with\\s+an\\s+amount\\s+of)\\s+)?" + AMOUNT_LABEL +
+        PaymentNotice.MONEY + "(?=\\s|[.,;]|$)";
+    private static final Pattern VERB_FIRST = rule(HEADER + VERB + "\\s+" + EXPLICIT_AMOUNT);
+    private static final Pattern AMOUNT_FIRST = rule(HEADER + AMOUNT_LABEL + PaymentNotice.MONEY + "\\s+" + COMPLETED + VERB);
+    private static final Pattern ACCOUNT_FIRST = rule(HEADER + MASKED_ACCOUNT + "\\s+" + COMPLETED + VERB + "\\s+" + EXPLICIT_AMOUNT);
+    private static final Pattern ACCOUNT = rule("\\b(?<position>from|to|in|into)(?:\\s*[:=-]\\s*|\\s+)" + MASKED_ACCOUNT);
+    private static final Pattern BANK_MOVEMENT = rule("\\b" + VERB + "(?s:.*?)\\b" + ACCOUNT_LABEL + "\\b|\\b" + ACCOUNT_LABEL + "\\b(?s:.*?)\\b(?:sent|paid|debited|received|credited)\\b");
+    private static final Pattern BANK_AMOUNT = rule(PaymentNotice.MONEY);
     private static final Pattern NON_POSTED = rule("\\b(?:failed|failure|declined|unsuccessful|pending|cancelled|canceled|reversal|reversed|refund(?:ed)?|not\\s+(?:(?:been|be)\\s+)?(?:debited|credited|sent|paid)|payment request|collect request|will be (?:debited|credited|sent|paid))\\b");
-    private static final Pattern REDACTED = rule("\\A(?:content hidden|notification content hidden|sensitive notification content hidden)[.!]?\\z");
     private static final Pattern MESSAGE_COUNT = rule("\\A(?:new messages?|\\d+ new messages?)[.!]?\\z");
 
     record Alert(Result result, long postedAt) {}
@@ -51,34 +59,41 @@ final class BankSmsNotice {
         if (text == null || text.length() == 0) return Result.rejected(Rejection.NO_TEXT);
         if (text.length() > MAX_LENGTH) return Result.rejected(Rejection.TEXT_TOO_LONG);
         String message = PaymentNotice.normalize(text.toString());
-        if (message.isEmpty() || REDACTED.matcher(message).matches() || MESSAGE_COUNT.matcher(message).matches()) {
+        if (message.isEmpty() || PaymentNotice.redacted(message) || MESSAGE_COUNT.matcher(message).matches()) {
             return Result.rejected(Rejection.NO_TEXT);
         }
         if (PaymentNotice.privateContent(message)) return Result.rejected(Rejection.PRIVATE_CONTENT);
-        if (NON_POSTED.matcher(message).find()) return Result.rejected(Rejection.NON_PAYMENT);
+        if (PaymentNotice.unrelatedContent(message) || NON_POSTED.matcher(message).find()) return Result.rejected(Rejection.NON_PAYMENT);
 
         Matcher movement = VERB_FIRST.matcher(message);
-        int amountGroup = 2;
         if (!movement.find()) {
             movement = AMOUNT_FIRST.matcher(message);
-            amountGroup = 1;
-            if (!movement.find()) return Result.rejected(Rejection.NON_PAYMENT);
+            if (!movement.find()) {
+                movement = ACCOUNT_FIRST.matcher(message);
+                if (!movement.find()) {
+                    return Result.rejected(BANK_MOVEMENT.matcher(message).find() && BANK_AMOUNT.matcher(message).find()
+                        ? Rejection.BANK_ALERT_INCOMPLETE : Rejection.NON_PAYMENT);
+                }
+            }
         }
         String verb = movement.group("verb");
         boolean incoming = "received".equalsIgnoreCase(verb) || "credited".equalsIgnoreCase(verb);
-        long amount = PaymentNotice.minorUnits(movement.group(amountGroup));
+        long amount = PaymentNotice.minorUnits(movement.group("amount"));
+        if (amount <= 0 || amount > 999_999_999_999L) return Result.rejected(Rejection.BANK_ALERT_INCOMPLETE);
+
         Matcher account = ACCOUNT.matcher(message).region(movement.end(), message.length());
-        if (!account.find() || amount <= 0 || amount > 999_999_999_999L) return Result.rejected(Rejection.BANK_ALERT_INCOMPLETE);
-        boolean sourceAccount = "from".equalsIgnoreCase(account.group(1));
-        String suffix = account.group(2);
-        if (incoming == sourceAccount || account.find()) return Result.rejected(Rejection.CONFLICTING_DIRECTIONS);
+        String suffix;
+        if (movement.pattern() == ACCOUNT_FIRST) {
+            suffix = movement.group("suffix");
+        } else {
+            if (!account.find()) return Result.rejected(Rejection.BANK_ALERT_INCOMPLETE);
+            if (incoming == "from".equalsIgnoreCase(account.group("position"))) return Result.rejected(Rejection.CONFLICTING_DIRECTIONS);
+            suffix = account.group("suffix");
+        }
+        if (account.find()) return Result.rejected(Rejection.CONFLICTING_DIRECTIONS);
 
         String direction = incoming ? "incoming" : "outgoing";
         String[] time = PaymentNotice.transactionTime(message);
-        if (time[0] != null) {
-            LocalDate day = LocalDate.parse(time[0]);
-            if (day.getYear() < 2000 || day.isAfter(LocalDate.now(ZoneId.of("Asia/Kolkata")))) time = new String[2];
-        }
         String party = PaymentNotice.party(direction, message);
         String reference = PaymentNotice.paymentReference(message);
         // A notification and its sender label are unverified evidence. The existing review
@@ -96,15 +111,15 @@ final class BankSmsNotice {
             CharSequence expandedTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG);
             CharSequence title = bankSender(compactTitle) ? compactTitle : expandedTitle;
             CharSequence compact = extras.getCharSequence(Notification.EXTRA_TEXT);
-            if (compact != null && compact.length() <= 80 && REDACTED.matcher(PaymentNotice.normalize(compact.toString())).matches()) {
+            if (PaymentNotice.redacted(compact) || PaymentNotice.redacted(compactTitle)) {
                 return bankSender(title) ? new Alert(Result.rejected(Rejection.NO_TEXT), postedAt) : null;
             }
             if (extras.containsKey(Notification.EXTRA_MESSAGES)) {
                 // If Android hides messaging details, do not fall back to older or alternate text.
                 var style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification);
                 if (style != null && style.isGroupConversation()) return null;
-                List<NotificationCompat.MessagingStyle.Message> messages = style == null ? List.of() : style.getMessages();
-                if (messages.isEmpty()) {
+                List<NotificationCompat.MessagingStyle.Message> messages = style == null ? null : style.getMessages();
+                if (messages == null || messages.isEmpty()) {
                     return bankSender(title) ? new Alert(Result.rejected(Rejection.NO_TEXT), postedAt) : null;
                 }
                 var latest = messages.get(messages.size() - 1);

@@ -45,6 +45,37 @@ public class BankSmsNoticeTest {
         assertEquals("unknown", payment.status());
     }
 
+    @Test public void acceptsAnIncomingCreditWithTheBankHeadingAndAccountFirst() {
+        var result = BankSmsNotice.parse(SENDER,
+            "HDFC Bank: Your A/c XX-1234 has been credited with Rs.125.50\nFrom: SAMPLE SENDER\nOn 04-Dec-2026\nUPI Ref. No.: 234567890128");
+        assertNull(result.rejection());
+        var payment = result.payment();
+        assertEquals("incoming", payment.direction());
+        assertEquals(Long.valueOf(12550), payment.amount());
+        assertEquals("1234", payment.suffix());
+        assertEquals("SAMPLE SENDER", payment.party());
+        assertEquals("2026-12-04", payment.day());
+        assertEquals("234567890128", payment.reference());
+        assertEquals("unknown", payment.status());
+        assertFalse(payment.debit());
+    }
+
+    @Test public void acceptsIncomingAndOutgoingWithoutARepeatedBankName() {
+        var credit = BankSmsNotice.parse("HDFCBK",
+            "Dear Customer,\nAmt. INR 125.50 credited in A/c **1234\nOn 04/12/26").payment();
+        assertNotNull(credit);
+        assertEquals("incoming", credit.direction());
+        assertEquals("1234", credit.suffix());
+        assertNull(credit.reference());
+        assertNull(credit.party());
+
+        var debit = BankSmsNotice.parse("HDFCBN",
+            "Your HDFC Bank account ending in 1234 was debited for INR 125.50\nTo:SAMPLE RECIPIENT").payment();
+        assertNotNull(debit);
+        assertEquals("outgoing", debit.direction());
+        assertEquals("SAMPLE RECIPIENT", debit.party());
+    }
+
     @Test public void amountAndMaskedBankAccountAreRequiredButOptionalDetailsStayEmpty() {
         var payment = BankSmsNotice.parse("HDFCBK", "INR 15.50 debited from HDFC Bank A/C **1234. Bal INR 100.00").payment();
         assertEquals(Long.valueOf(1_550), payment.amount());
