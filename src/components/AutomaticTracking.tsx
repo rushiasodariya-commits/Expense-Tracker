@@ -226,7 +226,8 @@ export default function AutomaticTracking({ accounts }: { accounts: { id: string
             Only structured HDFC payment details sync to your Inbox. Verify the movement in your bank records before confirming it.
             Android may hide notification details.</p>
           <p className="phase-muted">{state.bankSmsApp ? bankSmsApps[state.bankSmsApp] + ' is the default Messages app.'
-            : 'This source requires Google Messages or Samsung Messages as the default SMS app.'}</p>
+            : state.defaultSmsAppDetected ? 'Choose Google Messages or Samsung Messages as the default SMS app in Android settings.'
+              : 'Android could not identify the default SMS app. Check Settings → Apps → Default apps → SMS app.'}</p>
         </div>
       </fieldset>}
       {state && <button type="button" className="phase-chip mt-3" disabled={busy} onClick={() => {

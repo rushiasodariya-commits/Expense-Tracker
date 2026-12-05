@@ -8,6 +8,14 @@ public class BankSmsNoticeTest {
     static final String OUTGOING = "Sent Rs.250.00\nFrom HDFC Bank A/C *1234\nTo SAMPLE RECIPIENT\nOn 05/12/26\nRef 123456789012";
     static final String INCOMING = "Update: INR 1,250.50 was credited to your HDFC Bank A/c XX5678\nFrom SAMPLE SENDER\nOn 04/12/26\nUPI Ref: 123456789013";
 
+    @Test public void recognizesOnlyTheSupportedMessagesPackages() {
+        assertTrue(BankSmsNotice.isMessagesPackage("com.google.android.apps.messaging"));
+        assertTrue(BankSmsNotice.isMessagesPackage("com.samsung.android.messaging"));
+        assertFalse(BankSmsNotice.isMessagesPackage("com.android.messaging"));
+        assertFalse(BankSmsNotice.isMessagesPackage("com.samsung.android.messaging.example"));
+        assertFalse(BankSmsNotice.isMessagesPackage(null));
+    }
+
     @Test public void detectsHdfcDebitWithoutAssumingAClassification() {
         var result = BankSmsNotice.parse(SENDER, OUTGOING);
         assertNull(result.rejection());

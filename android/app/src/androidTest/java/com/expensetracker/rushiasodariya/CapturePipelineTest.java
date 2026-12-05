@@ -6,8 +6,12 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.SystemClock;
+import androidx.lifecycle.Lifecycle;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -30,6 +34,40 @@ public class CapturePipelineTest {
 
     private Notification.Builder notice() {
         return new Notification.Builder(context, "synthetic");
+    }
+
+    @Test public void defaultSmsLookupAndBridgeRefreshUseTheConfiguredMessagesApp() throws Exception {
+        String expected = InstrumentationRegistry.getArguments().getString("expectedDefaultSmsPackage");
+        assumeTrue(expected != null);
+        assertTrue(BankSmsNotice.isMessagesPackage(expected));
+        assertEquals(expected, BankSmsNotice.defaultSmsPackage(context));
+
+        var refreshed = new AtomicReference<JSObject>();
+        try (var store = new CaptureStore(context); var activity = ActivityScenario.launch(MainActivity.class)) {
+            store.bind(OWNER, System.currentTimeMillis() + 60_000);
+            try {
+                activity.onActivity(main -> {
+                    var plugin = (ExpenseNativePlugin) main.getBridge().getPlugin("ExpenseNative").getInstance();
+                    assertNotNull(plugin);
+                    var stateCall = new PluginCall(null, "ExpenseNative", "state", "captureState", new JSObject().put("owner", OWNER)) {
+                        @Override public void resolve(JSObject result) { refreshed.set(result); }
+                        @Override public void reject(String message) { fail(message); }
+                    };
+                    plugin.addListener(new PluginCall(null, "ExpenseNative", "resume", "addListener",
+                        new JSObject().put("eventName", "captureChanged")) {
+                        @Override public void resolve(JSObject ignored) { plugin.captureState(stateCall); }
+                    });
+                });
+                activity.moveToState(Lifecycle.State.CREATED);
+                refreshed.set(null);
+                activity.moveToState(Lifecycle.State.RESUMED);
+                assertNotNull("Returning to the app must refresh the bridge state", refreshed.get());
+                assertEquals(expected, refreshed.get().getString("bankSmsApp"));
+                assertTrue(refreshed.get().getBoolean("defaultSmsAppDetected"));
+            } finally {
+                store.bind(null, 0);
+            }
+        }
     }
 
     @Test public void expandedFieldsAndIndividualGroupedNotificationsAreParsed() {

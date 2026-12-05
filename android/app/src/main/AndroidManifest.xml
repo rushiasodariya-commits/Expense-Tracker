@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
+        <!-- Visibility for the two supported SMS apps when Android filters the protected intent. -->
+        <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.samsung.android.messaging" />
         <intent>
             <action android:name="android.provider.Telephony.SMS_DELIVER" />
         </intent>

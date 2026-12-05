@@ -209,9 +209,10 @@ public final class ExpenseNativePlugin extends Plugin {
     private JSObject captureStatus(String owner) throws Exception {
         JSONObject state = store.state(owner);
         boolean permission = PaymentNotificationListener.permitted(getContext());
-        String messages = BankSmsNotice.defaultMessagesPackage(getContext());
+        String messages = BankSmsNotice.defaultSmsPackage(getContext());
         state.put("permission", permission).put("connected", permission && PaymentNotificationListener.connected)
-            .put("bankSmsApp", messages == null ? JSONObject.NULL : messages);
+            .put("bankSmsApp", BankSmsNotice.isMessagesPackage(messages) ? messages : JSONObject.NULL)
+            .put("defaultSmsAppDetected", messages != null);
         return JSObject.fromJSONObject(state);
     }
 }

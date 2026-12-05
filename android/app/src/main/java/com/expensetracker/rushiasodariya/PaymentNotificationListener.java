@@ -62,7 +62,7 @@ public final class PaymentNotificationListener extends NotificationListenerServi
             return;
         }
         boolean bankSms = BankSmsNotice.isMessagesPackage(packageName) && Process.myUserHandle().equals(posted.getUser()) &&
-            packageName.equals(BankSmsNotice.defaultMessagesPackage(this));
+            packageName.equals(BankSmsNotice.defaultSmsPackage(this));
         String source = bankSms ? PaymentNotice.HDFC : PaymentNotice.sourceForPackage(packageName);
         if (source == null || !permitted(this)) return;
         long receivedAt = System.currentTimeMillis();

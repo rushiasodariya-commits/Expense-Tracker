@@ -62,7 +62,7 @@ export function useCaptureState() {
   const owner = useOwnerStore(state => state.owner);
   return useQuery({
     queryKey: [...captureKey, owner], queryFn: () => expenseNative.captureState({ owner }),
-    enabled: captureAvailable && !!owner, refetchOnWindowFocus: 'always', refetchInterval: 30_000,
+    enabled: captureAvailable && !!owner, refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 30_000,
   });
 }
 

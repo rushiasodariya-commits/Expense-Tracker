@@ -35,6 +35,7 @@ export type CaptureState = CapturePreferences & {
   queued: number;
   storageProblem: boolean;
   bankSmsApp: keyof typeof bankSmsApps | null;
+  defaultSmsAppDetected: boolean;
   lastNotification: {
     source: keyof typeof paymentApps;
     packageName: string;

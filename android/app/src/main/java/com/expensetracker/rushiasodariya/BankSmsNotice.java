@@ -38,10 +38,9 @@ final class BankSmsNotice {
         return GOOGLE_MESSAGES.equals(packageName) || SAMSUNG_MESSAGES.equals(packageName);
     }
 
-    static String defaultMessagesPackage(Context context) {
+    static String defaultSmsPackage(Context context) {
         try {
-            String packageName = Telephony.Sms.getDefaultSmsPackage(context);
-            return isMessagesPackage(packageName) ? packageName : null;
+            return Telephony.Sms.getDefaultSmsPackage(context);
         } catch (SecurityException ignored) {
             return null;
         }
