@@ -1,16 +1,20 @@
 import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useOwnerStore } from '../ownerPreferences';
 import { isDemo, isMultiuser } from '../owner';
 import { backendConfigured, supabase } from '../supabase/client';
 import { expenseNative, nativeAndroid, paymentApps } from '../native';
-import { observation, type InboxPayment } from './model';
+import { observation, type InboxPayment, type Observation } from './model';
 
 export const inboxAvailable = isMultiuser && backendConfigured && !isDemo;
 export const captureAvailable = inboxAvailable && nativeAndroid;
 export const inboxKey = ['upi-inbox'] as const;
 export const captureKey = ['upi-capture'] as const;
 export const preferencesKey = ['upi-preferences'] as const;
+const captureSyncKey = ['upi-capture-sync'] as const;
+
+export type CaptureSyncStatus = 'idle' | 'offline' | 'sign_in_required' | 'syncing' | 'synced' | 'queue_error' |
+  'invalid_queue_event' | 'access_denied' | 'network_error' | 'server_validation' | 'server_error' | 'missing_acknowledgement';
 
 const suggestionsStorageKey = (owner: string) => 'expense-upi-suggestions-' + owner;
 export const smartSuggestionsEnabled = (owner: string) => localStorage.getItem(suggestionsStorageKey(owner)) !== 'off';
@@ -62,20 +66,28 @@ export function useCaptureState() {
   });
 }
 
-export async function readQueuedPayments(owner: string) {
+async function readCaptureQueue(owner: string) {
   const { events } = await expenseNative.queuedPayments({ owner });
-  return events.flatMap(raw => {
+  const valid = events.flatMap(raw => {
     const parsed = observation.safeParse(raw);
     return parsed.success && Object.hasOwn(paymentApps, parsed.data.source) ? [parsed.data] : [];
   });
+  return { events: valid, invalidCount: events.length - valid.length };
 }
 
 export function useQueuedPayments() {
   const owner = useOwnerStore(state => state.owner);
   return useQuery({
-    queryKey: [...captureKey, 'queue', owner], queryFn: () => readQueuedPayments(owner),
+    queryKey: [...captureKey, 'queue', owner], queryFn: async () => (await readCaptureQueue(owner)).events,
     enabled: captureAvailable && !!owner, refetchOnWindowFocus: 'always',
   });
+}
+
+export function useCaptureSyncStatus() {
+  const owner = useOwnerStore(state => state.owner);
+  return useQuery<CaptureSyncStatus>({
+    queryKey: [...captureSyncKey, owner], queryFn: skipToken, initialData: 'idle',
+  }).data ?? 'idle';
 }
 
 export async function inboxAction(owner: string, action: 'dismiss' | 'later' | 'clear', payment?: InboxPayment) {
@@ -103,30 +115,56 @@ export function useNativeCaptureSync(owner: string) {
     let running = false;
     let waiting = false;
     let listener: { remove(): Promise<void> } | undefined;
+    const current = () => alive && owner === useOwnerStore.getState().owner;
+    function report(status: CaptureSyncStatus) {
+      if (current()) client.setQueryData([...captureSyncKey, owner], status);
+    }
     async function sync() {
-      if (!alive) return;
+      if (!current()) return;
       void client.invalidateQueries({ queryKey: captureKey });
-      if (!navigator.onLine || document.hidden) return;
+      if (!navigator.onLine) { report('offline'); return; }
+      if (document.hidden) return;
       if (running) { waiting = true; return; }
       running = true;
+      let onError: CaptureSyncStatus = 'queue_error';
       try {
-        const auth = await inboxSession(owner);
-        let sent = false;
-        for (let batch = 0; alive && batch < 20; batch++) {
-          const events = await readQueuedPayments(owner);
-          if (!events.length || !alive || owner !== useOwnerStore.getState().owner) break;
-          const { data, error } = await supabase.rpc('ingest_upi_notifications', { expected_owner: owner, observations: events })
+        let auth: Awaited<ReturnType<typeof inboxSession>> | undefined;
+        for (let batch = 0; current() && batch < 20; batch++) {
+          onError = 'queue_error';
+          const { events, invalidCount } = await readCaptureQueue(owner);
+          if (!current()) break;
+          if (!events.length) {
+            report(invalidCount ? 'invalid_queue_event' : 'idle');
+            break;
+          }
+          onError = 'sign_in_required';
+          auth ??= await inboxSession(owner);
+          if (!current()) break;
+          onError = 'server_error';
+          report('syncing');
+          const { data, error, status } = await supabase.rpc('ingest_upi_notifications', { expected_owner: owner, observations: events })
             .setHeader('Authorization', auth.Authorization);
-          if (error || !Array.isArray(data) || !data.length || !alive) break;
-          const acknowledged = events.filter(event => data.includes(event.id)).map(event => event.id);
-          if (!acknowledged.length) break;
+          if (!current()) break;
+          if (error) {
+            if (status === 401 || status === 403 || error.code === '42501') report('access_denied');
+            else if (status === 0) report('network_error');
+            else if (error.code === 'P0001' && error.message === 'Invalid structured detection') report('server_validation');
+            else report('server_error');
+            break;
+          }
+          const acknowledged = Array.isArray(data) ? events.filter(event => data.includes(event.id)).map(event => event.id) : [];
+          if (!acknowledged.length) { report('missing_acknowledgement'); break; }
+          onError = 'queue_error';
           await expenseNative.acknowledgePayments({ owner, ids: acknowledged });
-          sent = true;
+          if (!current()) break;
+          client.setQueryData<Observation[]>([...captureKey, 'queue', owner], rows => rows?.filter(event => !acknowledged.includes(event.id)));
+          void client.invalidateQueries({ queryKey: [...inboxKey, owner] });
+          if (acknowledged.length < events.length) { report('missing_acknowledgement'); break; }
+          report(invalidCount ? 'invalid_queue_event' : 'synced');
           if (events.length < 100) break;
         }
-        if (sent && alive) void client.invalidateQueries({ queryKey: inboxKey });
       } catch {
-        // Keep the encrypted queue for the next authorized retry.
+        report(onError);
       } finally {
         running = false;
         if (alive) {
@@ -141,6 +179,7 @@ export function useNativeCaptureSync(owner: string) {
     }).catch(() => {});
     void sync();
     window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
     window.addEventListener('focus', sync);
     document.addEventListener('visibilitychange', sync);
     const retry = window.setInterval(sync, 30_000);
@@ -148,6 +187,7 @@ export function useNativeCaptureSync(owner: string) {
       alive = false;
       if (listener) void listener.remove();
       window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', sync);
       window.clearInterval(retry);

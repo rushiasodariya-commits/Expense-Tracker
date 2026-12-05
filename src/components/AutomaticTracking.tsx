@@ -2,10 +2,85 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Bell, ChevronRight } from 'lucide-react';
-import { expenseNative, paymentApps, type CapturePreferences } from '../lib/native';
+import { expenseNative, paymentApps, type CapturePreferences, type CaptureState } from '../lib/native';
 import { useOwnerStore } from '../lib/ownerPreferences';
-import { captureAvailable, captureKey, inboxAction, inboxKey, preferencesKey, setSmartSuggestions,
-  smartSuggestionsEnabled, useCaptureState, useInbox, useQueuedPayments } from '../lib/upi/inbox';
+import { captureAvailable, captureKey, inboxAction, inboxKey, preferencesKey, setSmartSuggestions, smartSuggestionsEnabled,
+  useCaptureState, useCaptureSyncStatus, useInbox, useQueuedPayments, type CaptureSyncStatus } from '../lib/upi/inbox';
+import { paymentStatusLabels } from '../lib/upi/model';
+
+const captureReasons: Record<string, string> = {
+  no_text: 'Android supplied no notification text.',
+  text_too_long: 'The notification exceeded the supported length.',
+  private_content: 'The notification contains a security or sign-in message.',
+  non_payment: 'No supported payment format was found.',
+  missing_details: 'No amount or payment reference was found.',
+  conflicting_amounts: 'More than one payment amount was found.',
+  conflicting_directions: 'The notification includes both debit and credit evidence.',
+  unrecognized_status: 'No recognized payment status was found.',
+  group_summary: 'Android posted a group summary. Individual payment notifications are tracked.',
+  multiple_lines: 'The expanded notification contains multiple items.',
+  unreadable_notification: 'Android did not supply readable notification text.',
+  session_expired: 'Sign-in must be refreshed before capture can resume.',
+  access_revoked: 'Android notification access was turned off.',
+  direction_disabled: 'Tracking is off for this payment direction.',
+  tracking_changed: 'Tracking settings changed before the payment could be saved.',
+  queue_full: 'The device queue is full. Open Expense Tracker online to sync it.',
+  storage_unavailable: 'The encrypted device queue could not save this payment.',
+};
+
+const syncLabels: Record<CaptureSyncStatus, string> = {
+  idle: 'Waiting for a queued payment',
+  offline: 'Offline. The device queue will retry when connected.',
+  sign_in_required: 'Waiting for a valid sign-in',
+  syncing: 'Uploading queued payments',
+  synced: 'Supabase accepted the queued payments',
+  queue_error: 'The encrypted queue could not be read or updated',
+  invalid_queue_event: 'A queued payment could not be validated',
+  access_denied: 'Supabase denied the upload',
+  network_error: 'The connection to Supabase failed',
+  server_validation: 'Supabase rejected the payment details',
+  server_error: 'The upload did not complete. Expense Tracker will retry.',
+  missing_acknowledgement: 'Supabase did not acknowledge every queued payment',
+};
+
+const queueLabels = {
+  queued: 'Saved in the encrypted queue',
+  duplicate: 'Already in the device queue',
+  synced: 'Synced to Supabase',
+  skipped: 'Skipped',
+};
+
+function TrackingDiagnostics({ last, sync, inboxError }: {
+  last: CaptureState['lastNotification']; sync: CaptureSyncStatus; inboxError: boolean;
+}) {
+  const direction = last?.direction === 'outgoing' ? 'Outgoing' : last?.direction === 'incoming' ? 'Incoming' : 'Unknown direction';
+  return <details className="phase-list-line mt-3">
+    <summary className="phase-link">Tracking diagnostics</summary>
+    <dl className="phase-muted grid gap-2 mt-2">
+      <div>
+        <dt>Last notification</dt>
+        <dd>{last ? <>{paymentApps[last.source]} · {new Date(last.receivedAt).toLocaleString()} <span className="break-all">({last.packageName})</span></>
+          : 'Waiting for a notification from a selected app'}</dd>
+      </div>
+      {last && <>
+        <div>
+          <dt>Parser result</dt>
+          <dd>{last.parsedStatus ? [paymentStatusLabels[last.parsedStatus], direction].join(' · ') : last.reason === 'session_expired' ? 'Paused' : 'Skipped'}</dd>
+        </div>
+        <div>
+          <dt>Device queue</dt>
+          <dd>{queueLabels[last.queueState]}</dd>
+          {last.reason && <dd>{Object.hasOwn(captureReasons, last.reason) ? captureReasons[last.reason] : 'The notification was skipped.'}</dd>}
+        </div>
+      </>}
+      <div>
+        <dt>Sync</dt>
+        <dd>{sync === 'idle' && last?.queueState === 'synced' ? syncLabels.synced : syncLabels[sync]}</dd>
+        {inboxError && <dd>The Inbox could not refresh.</dd>}
+      </div>
+    </dl>
+  </details>;
+}
 
 export default function AutomaticTracking({ accounts }: { accounts: { id: string; name: string | null }[] }) {
   const owner = useOwnerStore(state => state.owner);
@@ -13,6 +88,7 @@ export default function AutomaticTracking({ accounts }: { accounts: { id: string
   const tracking = useCaptureState();
   const synced = useInbox();
   const queued = useQueuedPayments();
+  const captureSync = useCaptureSyncStatus();
   const [suggestions, setSuggestions] = useState(() => smartSuggestionsEnabled(owner));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -88,6 +164,7 @@ export default function AutomaticTracking({ accounts }: { accounts: { id: string
     {captureAvailable && <>
       <p className="phase-muted" role="status">{health ?? (tracking.isError ? 'Tracking status is unavailable. Reopen the app or refresh sign-in.' : 'Checking Android tracking status…')}</p>
       {state && <p className="phase-muted">Notification access {state.permission ? 'granted' : 'off'} · {state.queued} queued on this device</p>}
+      {state && <TrackingDiagnostics last={state.lastNotification} sync={captureSync} inboxError={synced.isError} />}
       <button type="button" className="phase-chip" disabled={busy} onClick={() => void run(() => expenseNative.notificationSettings())}>Manage Android notification access</button>
       {state && <fieldset className="grid gap-3 mt-3" disabled={busy}>
         <label className="flex gap-2"><input type="checkbox" checked={state.enabled} onChange={event => update({ enabled: event.target.checked })} /> Enable automatic tracking</label>

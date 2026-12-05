@@ -14,6 +14,14 @@ import java.util.Locale;
 import java.util.UUID;
 
 final class CaptureStore extends SQLiteOpenHelper {
+    record CaptureTarget(String owner, boolean signedIn) {}
+
+    record QueueResult(String state, String reason, String observationId) {
+        static QueueResult skipped(String reason) {
+            return new QueueResult("skipped", reason, null);
+        }
+    }
+
     private static final long DAY = 86_400_000L;
     private static final Object LOCK = new Object();
     private static volatile boolean storageProblem;
@@ -66,10 +74,13 @@ final class CaptureStore extends SQLiteOpenHelper {
         synchronized (LOCK) {
             requireOwner(owner);
             prune();
+            JSONObject diagnostic = diagnostic(owner);
+            diagnostic.remove("observationId");
             try (Cursor cursor = getReadableDatabase().rawQuery("SELECT count(*) FROM queue WHERE owner=?", new String[]{ ownerKey(owner) })) {
                 cursor.moveToFirst();
                 return config(owner).put("signedIn", session().optLong("expires") > System.currentTimeMillis())
-                    .put("queued", cursor.getInt(0)).put("storageProblem", storageProblem);
+                    .put("queued", cursor.getInt(0)).put("storageProblem", storageProblem)
+                    .put("lastNotification", diagnostic.length() == 0 ? JSONObject.NULL : diagnostic);
             }
         }
     }
@@ -109,37 +120,39 @@ final class CaptureStore extends SQLiteOpenHelper {
         }
     }
 
-    String eligibleOwner(String packageName, long posted) throws Exception {
+    CaptureTarget captureTarget(String source, long posted) throws Exception {
         synchronized (LOCK) {
-            if (!PaymentNotice.supports(packageName)) return null;
+            if (!PaymentNotice.supports(source)) return null;
             JSONObject session = session();
             String owner = session.optString("owner");
-            return validOwner(owner) && session.optLong("expires") > System.currentTimeMillis() &&
-                posted >= session.optLong("since") && selected(config(owner), packageName) ? owner : null;
+            if (!validOwner(owner) || posted < session.optLong("since") || !selected(config(owner), source)) return null;
+            return new CaptureTarget(owner, session.optLong("expires") > System.currentTimeMillis());
         }
     }
 
-    private static boolean selected(JSONObject config, String packageName) {
+    private static boolean selected(JSONObject config, String source) {
         if (!config.optBoolean("enabled")) return false;
         JSONArray sources = config.optJSONArray("sources");
         if (sources == null) return false;
-        for (int i = 0; i < sources.length(); i++) if (packageName.equals(sources.optString(i))) return true;
+        for (int i = 0; i < sources.length(); i++) if (source.equals(sources.optString(i))) return true;
         return false;
     }
 
-    boolean enqueue(String owner, String source, String notificationKey, long posted, PaymentNotice.Payment payment) throws Exception {
+    QueueResult enqueue(String owner, String source, String packageName, String notificationKey, long posted,
+                        PaymentNotice.Payment payment) throws Exception {
         synchronized (LOCK) {
-            if (!owner.equals(eligibleOwner(source, posted))) return false;
+            CaptureTarget target = captureTarget(source, posted);
+            if (target == null || !owner.equals(target.owner()) || !target.signedIn()) return QueueResult.skipped("tracking_changed");
             JSONObject config = config(owner);
             if ((!"incoming".equals(payment.direction()) && !config.optBoolean("outgoing")) ||
-                (!"outgoing".equals(payment.direction()) && !config.optBoolean("incoming"))) return false;
+                (!"outgoing".equals(payment.direction()) && !config.optBoolean("incoming"))) return QueueResult.skipped("direction_disabled");
             String device = vault.get("capture_device");
             if (device == null) {
                 device = UUID.randomUUID().toString();
                 vault.set("capture_device", device);
             }
             String ownerKey = ownerKey(owner);
-            String captureKey = hash(device + "|" + source + "|" + notificationKey);
+            String captureKey = hash(device + "|" + packageName + "|" + notificationKey);
             long now = System.currentTimeMillis();
             JSONObject event = new JSONObject().put("source", source).put("capture_key", captureKey)
                 .put("posted_at", Instant.ofEpochMilli(posted).toString())
@@ -158,7 +171,7 @@ final class CaptureStore extends SQLiteOpenHelper {
                 cursor.moveToFirst();
                 if (cursor.getInt(0) >= 2000) {
                     storageProblem = true;
-                    return false;
+                    return QueueResult.skipped("queue_full");
                 }
             }
             boolean temporary = payment.status().equals("failed") || payment.status().equals("cancelled");
@@ -170,7 +183,27 @@ final class CaptureStore extends SQLiteOpenHelper {
             row.put("payload", vault.encrypt(ownerKey + id, event.toString()));
             long inserted = db.insertWithOnConflict("queue", null, row, SQLiteDatabase.CONFLICT_IGNORE);
             storageProblem = false;
-            return inserted != -1;
+            return new QueueResult(inserted == -1 ? "duplicate" : "queued", null, id);
+        }
+    }
+
+    private JSONObject diagnostic(String owner) throws Exception {
+        String value = vault.get("capture_diagnostic_" + owner);
+        return value == null ? new JSONObject() : new JSONObject(value);
+    }
+
+    void recordDiagnostic(String owner, String source, String packageName, long receivedAt, PaymentNotice.Result parsed,
+                          QueueResult queued) throws Exception {
+        synchronized (LOCK) {
+            if (!owner.equals(session().optString("owner")) || !selected(config(owner), source)) return;
+            if (receivedAt < diagnostic(owner).optLong("receivedAt")) return;
+            PaymentNotice.Payment payment = parsed == null ? null : parsed.payment();
+            JSONObject data = new JSONObject().put("source", source).put("packageName", packageName)
+                .put("receivedAt", receivedAt).put("queueState", queued.state()).put("reason", nullable(queued.reason()))
+                .put("parsedStatus", nullable(payment == null ? null : payment.status()))
+                .put("direction", nullable(payment == null ? null : payment.direction()))
+                .put("observationId", nullable(queued.observationId()));
+            vault.set("capture_diagnostic_" + owner, data.toString());
         }
     }
 
@@ -208,6 +241,19 @@ final class CaptureStore extends SQLiteOpenHelper {
                 db.endTransaction();
             }
             storageProblem = false;
+            // A diagnostic write must never undo a server-acknowledged queue removal.
+            try {
+                JSONObject latest = diagnostic(owner);
+                String lastId = latest.optString("observationId", "");
+                for (int i = 0; !lastId.isEmpty() && i < ids.length(); i++) {
+                    if (lastId.equals(ids.getString(i))) {
+                        vault.set("capture_diagnostic_" + owner, latest.put("queueState", "synced").toString());
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+                storageProblem = true;
+            }
         }
     }
 
@@ -215,6 +261,7 @@ final class CaptureStore extends SQLiteOpenHelper {
         synchronized (LOCK) {
             requireOwner(owner);
             vault.set("capture_preferences_" + owner, null);
+            vault.set("capture_diagnostic_" + owner, null);
             getWritableDatabase().delete("queue", "owner=?", new String[]{ ownerKey(owner) });
             storageProblem = false;
         }

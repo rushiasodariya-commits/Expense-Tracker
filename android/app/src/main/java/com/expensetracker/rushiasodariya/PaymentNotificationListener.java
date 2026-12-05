@@ -9,6 +9,9 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
 
 public final class PaymentNotificationListener extends NotificationListenerService {
     static volatile boolean connected;
@@ -46,37 +49,83 @@ public final class PaymentNotificationListener extends NotificationListenerServi
     @Override public void onDestroy() {
         connected = false;
         if (store != null) store.close();
+        ExpenseNativePlugin.captureChanged();
         super.onDestroy();
     }
 
     @Override public void onNotificationPosted(StatusBarNotification posted) {
-        if (!connected || posted == null || !PaymentNotice.supports(posted.getPackageName()) || !permitted(this)) return;
-        Notification notification = posted.getNotification();
-        if (notification == null || (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+        if (!connected || posted == null) return;
+        String packageName = posted.getPackageName();
+        String source = PaymentNotice.sourceForPackage(packageName);
+        if (source == null || !permitted(this)) return;
+        long receivedAt = System.currentTimeMillis();
+        boolean changed = false;
         try {
-            String owner = store.eligibleOwner(posted.getPackageName(), posted.getPostTime());
-            if (owner == null) return;
-            Bundle extras = notification.extras;
-            if (extras == null) return;
-            String title = field(extras, Notification.EXTRA_TITLE);
-            String regular = field(extras, Notification.EXTRA_TEXT);
-            String expanded = field(extras, Notification.EXTRA_BIG_TEXT);
-            if (title == null || regular == null || expanded == null) return;
-            String body = expanded.isBlank() || expanded.equals(regular) ? regular : regular + " " + expanded;
-            PaymentNotice.Payment payment = PaymentNotice.parse(posted.getPackageName(), title, body);
-            if (payment != null && permitted(this) &&
-                store.enqueue(owner, posted.getPackageName(), posted.getKey(), posted.getPostTime(), payment)) {
-                ExpenseNativePlugin.captureChanged();
-            }
+            CaptureStore.CaptureTarget target = store.captureTarget(source, posted.getPostTime());
+            if (target == null) return;
+            changed = true;
+            PaymentNotice.Result parsed = target.signedIn() ? readPayment(source, posted.getNotification()) : null;
+            CaptureStore.QueueResult outcome = queue(target, source, packageName, posted, parsed);
+            store.recordDiagnostic(target.owner(), source, packageName, receivedAt, parsed, outcome);
         } catch (Exception ignored) {
-            // Diagnostics report a storage problem without logging notification content or exceptions.
             CaptureStore.recordStorageProblem();
-            ExpenseNativePlugin.captureChanged();
+            changed = true;
+        } finally {
+            if (changed) ExpenseNativePlugin.captureChanged();
         }
     }
 
-    private static String field(Bundle extras, String key) {
-        CharSequence value = extras.getCharSequence(key);
-        return value == null ? "" : value.length() > 1800 ? null : value.toString();
+    private CaptureStore.QueueResult queue(CaptureStore.CaptureTarget target, String source, String packageName,
+                                          StatusBarNotification posted, PaymentNotice.Result parsed) {
+        if (parsed == null) return CaptureStore.QueueResult.skipped("session_expired");
+        if (parsed.rejection() != null) {
+            return CaptureStore.QueueResult.skipped(parsed.rejection().name().toLowerCase(Locale.ROOT));
+        }
+        if (!permitted(this)) return CaptureStore.QueueResult.skipped("access_revoked");
+        try {
+            return store.enqueue(target.owner(), source, packageName, posted.getKey(), posted.getPostTime(), parsed.payment());
+        } catch (Exception ignored) {
+            CaptureStore.recordStorageProblem();
+            return CaptureStore.QueueResult.skipped("storage_unavailable");
+        }
+    }
+
+    static PaymentNotice.Result readPayment(String source, Notification notification) {
+        if (notification == null) return PaymentNotice.Result.rejected(PaymentNotice.Rejection.NO_TEXT);
+        // The individual notifications carry the payment evidence. A summary can duplicate them.
+        if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+            return PaymentNotice.Result.rejected(PaymentNotice.Rejection.GROUP_SUMMARY);
+        }
+        Bundle extras = notification.extras;
+        if (extras == null) return PaymentNotice.Result.rejected(PaymentNotice.Rejection.NO_TEXT);
+        try {
+            Set<String> fields = new LinkedHashSet<>();
+            for (String key : new String[]{ Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG,
+                Notification.EXTRA_BIG_TEXT, Notification.EXTRA_TEXT }) {
+                if (!addField(fields, extras.getCharSequence(key))) {
+                    return PaymentNotice.Result.rejected(PaymentNotice.Rejection.TEXT_TOO_LONG);
+                }
+            }
+            CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+            if (lines != null) {
+                Set<String> distinctLines = new LinkedHashSet<>();
+                for (CharSequence line : lines) {
+                    if (!addField(distinctLines, line)) return PaymentNotice.Result.rejected(PaymentNotice.Rejection.TEXT_TOO_LONG);
+                    if (distinctLines.size() > 1) return PaymentNotice.Result.rejected(PaymentNotice.Rejection.MULTIPLE_LINES);
+                }
+                fields.addAll(distinctLines);
+            }
+            return PaymentNotice.parse(source, String.join("\n", fields));
+        } catch (RuntimeException ignored) {
+            return PaymentNotice.Result.rejected(PaymentNotice.Rejection.UNREADABLE_NOTIFICATION);
+        }
+    }
+
+    private static boolean addField(Set<String> fields, CharSequence value) {
+        if (value == null) return true;
+        if (value.length() > 2400) return false;
+        String text = value.toString().strip();
+        if (!text.isEmpty()) fields.add(text);
+        return true;
     }
 }

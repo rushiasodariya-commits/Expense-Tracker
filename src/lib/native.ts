@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { Observation } from './upi/model';
 
 export const nativeAndroid = import.meta.env.MODE.startsWith('android-') && Capacitor.getPlatform() === 'android';
 export const androidCallback = 'com.expensetracker.rushiasodariya://auth/callback';
@@ -26,6 +27,15 @@ export type CaptureState = CapturePreferences & {
   signedIn: boolean;
   queued: number;
   storageProblem: boolean;
+  lastNotification: {
+    source: keyof typeof paymentApps;
+    packageName: string;
+    receivedAt: number;
+    parsedStatus: Observation['status'] | null;
+    direction: Observation['direction'] | null;
+    queueState: 'queued' | 'duplicate' | 'synced' | 'skipped';
+    reason: string | null;
+  } | null;
 };
 
 interface ExpenseNativePlugin {

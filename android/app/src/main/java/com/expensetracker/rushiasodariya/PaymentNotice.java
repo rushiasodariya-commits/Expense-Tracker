@@ -14,25 +14,45 @@ final class PaymentNotice {
                    String party, String suffix, String reference, String originalReference,
                    String day, String occurredAt, int confidence) {}
 
+    enum Rejection {
+        UNSUPPORTED_SOURCE, NO_TEXT, TEXT_TOO_LONG, PRIVATE_CONTENT, NON_PAYMENT, MISSING_DETAILS,
+        CONFLICTING_AMOUNTS, CONFLICTING_DIRECTIONS, UNRECOGNIZED_STATUS, GROUP_SUMMARY, MULTIPLE_LINES,
+        UNREADABLE_NOTIFICATION
+    }
+
+    record Result(Payment payment, Rejection rejection) {
+        static Result rejected(Rejection reason) {
+            return new Result(null, reason);
+        }
+    }
+
+    private static final String HDFC = "com.snapwork.hdfc";
+    private static final String NEW_HDFC = "com.hdfcbank.android.now";
     private record Source(Pattern paymentContext, boolean bank) {}
+    private record Amount(Long paise, boolean conflict) {}
     private static final Map<String, Source> SOURCES = Map.of(
-        "com.google.android.apps.nbu.paisa.user", new Source(rule("google pay|\\bupi\\b|payment|money|paid|sent|received"), false),
-        "com.phonepe.app", new Source(rule("phonepe|\\bupi\\b|payment|money|paid|sent|received"), false),
+        "com.google.android.apps.nbu.paisa.user", new Source(rule("google pay|\\b(?:upi|payment|money|paid|sent|received|transfer|transferred)\\b"), false),
+        "com.phonepe.app", new Source(rule("phonepe|\\b(?:upi|payment|money|paid|sent|received|transfer|transferred)\\b"), false),
         "net.one97.paytm", new Source(rule("\\bupi\\b|paytm upi|upi lite"), false),
         "in.org.npci.upiapp", new Source(rule("bhim|\\bupi\\b|payment|transaction"), false),
-        "com.snapwork.hdfc", new Source(rule("\\bupi\\b|vpa"), true)
+        HDFC, new Source(rule("\\bupi\\b|vpa"), true)
     );
     private static final Pattern PRIVATE = rule("\\b(?:otp|pin|mpin|passcode|password|verification code|authentication code|security code|sign[ -]?in|log[ -]?in|one[ -]time|do not share|code to verify)\\b");
     private static final Pattern IRRELEVANT = rule("\\b(?:collect request|payment request|requested|requests? (?:money|₹|rs\\b)|asked you|reminder|offer|up to|earn cashback|pay now|pre-approved|available limit|rewards? points)\\b");
-    private static final Pattern AMOUNT = rule("(?:₹|\\bINR\\b|\\bRs\\.?\\s*)\\s*(\\d{1,3}(?:,\\d{2})*,\\d{3}(?:\\.\\d{1,2})?|\\d{1,10}(?:\\.\\d{1,2})?)(?![\\d,]|\\.\\d)");
+    private static final String MONEY = "(?:₹|\\bINR\\b|\\bRs\\.?\\s*)\\s*(\\d{1,3}(?:,\\d{2})*,\\d{3}(?:\\.\\d{1,2})?|\\d{1,10}(?:\\.\\d{1,2})?)(?![\\d,]|\\.\\d)";
+    private static final Pattern AMOUNT = rule(MONEY);
+    private static final Pattern BALANCE_AMOUNT = rule("\\b(?:(?:avl\\.?|avail\\.?|available|remaining)\\s+)?bal(?:ance)?\\.?\\s*(?:is\\b\\s*)?[:=]?\\s*" + MONEY);
+    private static final Pattern AMOUNT_TO_RECIPIENT = rule(MONEY + "\\s+(?:to|at)\\s+\\p{L}|\\bto\\s*:\\s*\\p{L}");
     private static final Pattern ORIGINAL = rule("\\b(?:original|against)\\s+(?:upi\\s+)?(?:txn\\s+|transaction\\s+)?(?:ref(?:erence)?|rrn|utr|id)(?:\\s*(?:no\\.?|number|id))?\\s*[:#-]?\\s*(\\d{12})(?!\\d)");
     private static final Pattern REFERENCE = rule("\\b(?:(?:upi\\s+)?(?:ref(?:erence)?|rrn|utr)|upi\\s+(?:transaction|txn)\\s+id)(?:\\s*(?:no\\.?|number|id))?\\s*[:#-]?\\s*(\\d{12})(?!\\d)");
     private static final Pattern MASKED_ACCOUNT = rule("\\b(?:a/c|acct|account|a/c no\\.?)\\s*(?:ending\\s+(?:in|with)\\s*|(?:[x*•]\\s*){2,})(\\d{4})(?!\\d)");
     private static final Pattern DATE = rule("\\b(?:on\\s+)?(\\d{1,2})[/-](\\d{1,2})[/-](20\\d{2}|\\d{2})(?![\\d/.-])(?:\\s+(?:at\\s+)?([0-2]\\d):([0-5]\\d)(?::([0-5]\\d))?(?![\\d:]))?");
-    private static final Pattern NOT_BOOKED = rule("\\b(?:not (?:been )?(?:debited|credited)|no (?:bank )?debit|will be (?:refunded|reversed|credited|debited)|if (?:the )?amount (?:was |is )?debited)\\b");
+    private static final Pattern NOT_BOOKED = rule("\\b(?:not (?:been )?(?:debited|credited)|no (?:bank )?debit|will be (?:refunded|reversed|credited|debited|sent|paid|transferred)|if (?:the )?amount (?:was |is )?debited)\\b");
     private static final Pattern BOOKED_DEBIT = rule("\\b(?:debited|deducted|money was taken)\\b");
     private static final Pattern BOOKED_CREDIT = rule("\\b(?:credited|received)\\b");
-    private static final Pattern SUCCESS = rule("\\b(?:successful(?:ly)?|success|completed|paid|sent|received|credited)\\b");
+    private static final Pattern OUTGOING = rule("\\b(?:paid|sent|transferred|payment (?:to|of|pending|failed|cancelled)|sending)\\b");
+    private static final Pattern COMPLETED_PAYMENT = rule("\\b(?:payment|transfer|transaction)\\s+(?:(?:was|is)\\s+)?(?:success(?:ful(?:ly)?)?|complete(?:d)?)\\b");
+    private static final Pattern SUCCESS = rule("\\b(?:successful(?:ly)?|success|completed|paid|sent|transferred|received|credited)\\b");
     private static final Pattern FAILED = rule("\\b(?:failed|failure|declined|unsuccessful|could(?: not|n't) (?:pay|send)|not successful)\\b");
     private static final Pattern CANCELLED = rule("\\b(?:cancelled|canceled|expired)\\b");
     private static final Pattern PENDING = rule("\\b(?:pending|processing|initiated|in progress|awaiting|on hold)\\b");
@@ -41,20 +61,31 @@ final class PaymentNotice {
 
     private PaymentNotice() {}
 
-    static boolean supports(String source) {
-        return SOURCES.containsKey(source);
+    static String sourceForPackage(String packageName) {
+        if (NEW_HDFC.equals(packageName)) return HDFC;
+        return supports(packageName) ? packageName : null;
     }
 
-    static Payment parse(String sourceId, String title, String body) {
+    static boolean supports(String source) {
+        return source != null && SOURCES.containsKey(source);
+    }
+
+    static Result parse(String sourceId, String text) {
+        if (!supports(sourceId)) return Result.rejected(Rejection.UNSUPPORTED_SOURCE);
         Source source = SOURCES.get(sourceId);
-        String message = ((title == null ? "" : title) + " " + (body == null ? "" : body)).strip();
-        if (source == null || message.length() > 2400 || PRIVATE.matcher(message).find() ||
-            IRRELEVANT.matcher(message).find() || !source.paymentContext().matcher(message).find()) return null;
+        String message = text.replace('\u00a0', ' ').replace('\u202f', ' ').replace('\u2007', ' ')
+            .replaceAll("[\\u200e\\u200f\\u2066-\\u2069]", "").strip();
+        if (message.isEmpty()) return Result.rejected(Rejection.NO_TEXT);
+        if (message.length() > 2400) return Result.rejected(Rejection.TEXT_TOO_LONG);
+        if (has(PRIVATE, message)) return Result.rejected(Rejection.PRIVATE_CONTENT);
+        if (has(IRRELEVANT, message) || !has(source.paymentContext(), message)) return Result.rejected(Rejection.NON_PAYMENT);
 
         String original = reference(ORIGINAL.matcher(message));
         String ref = reference(REFERENCE.matcher(ORIGINAL.matcher(message).replaceAll(" ")));
-        Long amount = amount(message);
-        if (amount == null && ref == null && original == null) return null;
+        Amount detectedAmount = amount(BALANCE_AMOUNT.matcher(message).replaceAll(" "));
+        if (detectedAmount.conflict()) return Result.rejected(Rejection.CONFLICTING_AMOUNTS);
+        Long amount = detectedAmount.paise();
+        if (amount == null && ref == null && original == null) return Result.rejected(Rejection.MISSING_DETAILS);
 
         boolean negated = has(NOT_BOOKED, message);
         boolean debit = !negated && has(BOOKED_DEBIT, message);
@@ -66,31 +97,31 @@ final class PaymentNotice {
         boolean refund = !reversal && !negated && !failure && !cancellation && has(REFUND, message);
 
         String kind = reversal ? "reversal" : refund ? "refund" : "payment";
-        String direction = reversal || refund || credit ? "incoming" :
-            debit || has(rule("\\b(?:paid|sent|payment (?:to|of|pending|failed|cancelled)|sending)\\b"), message) ?
-                "outgoing" : "unknown";
-        if (debit && credit && !reversal && !refund) return null;
+        boolean completed = has(COMPLETED_PAYMENT, message);
+        boolean outgoing = debit || has(OUTGOING, message) || (completed && has(AMOUNT_TO_RECIPIENT, message));
+        String direction = reversal || refund || credit ? "incoming" : outgoing ? "outgoing" : "unknown";
+        if (debit && credit && !reversal && !refund) return Result.rejected(Rejection.CONFLICTING_DIRECTIONS);
         String status;
         if (reversal) status = pending && !credit ? "pending" : "reversed";
         else if (refund) status = credit || (!pending && has(rule("\\b(?:refunded|processed|completed|successful(?:ly)?)\\b"), message)) ? "refunded" : "pending";
         else if (failure || cancellation) status = debit ? "debited_unresolved" : failure ? "failed" : "cancelled";
         else if (pending) status = debit ? "debited_unresolved" : "pending";
         else if (!negated && direction.equals("incoming") && credit) status = "successful";
-        else if (!negated && !source.bank() && direction.equals("outgoing") && has(SUCCESS, message)) status = "successful";
+        else if (!negated && !source.bank() && direction.equals("outgoing") && (completed || has(SUCCESS, message))) status = "successful";
         else if (debit) status = "debited_unresolved";
         else if (ref != null && has(rule("\\b(?:upi|transaction)\\b"), message)) status = "unknown";
-        else return null;
+        else return Result.rejected(Rejection.UNRECOGNIZED_STATUS);
 
         boolean temporary = status.equals("failed") || status.equals("cancelled");
-        if (temporary && ref == null && amount == null) return null;
+        if (temporary && ref == null && amount == null) return Result.rejected(Rejection.MISSING_DETAILS);
         String[] time = transactionTime(message);
         Matcher account = MASKED_ACCOUNT.matcher(message);
         String suffix = account.find() ? account.group(1) : null;
         String party = temporary ? null : party(direction, message);
         int confidence = (amount == null ? 0 : 35) + (direction.equals("unknown") ? 0 : 20) +
             (ref == null && original == null ? 0 : 25) + (status.equals("unknown") ? 0 : 15) + (party == null ? 0 : 5);
-        return new Payment(amount, direction, kind, status, debit && !reversal && !refund, party, suffix, ref, original,
-            time[0], time[1], confidence);
+        return new Result(new Payment(amount, direction, kind, status, debit && !reversal && !refund, party, suffix, ref, original,
+            time[0], time[1], confidence), null);
     }
 
     private static Pattern rule(String pattern) {
@@ -105,23 +136,23 @@ final class PaymentNotice {
         return matcher.find() && !matcher.group(1).equals("000000000000") ? matcher.group(1) : null;
     }
 
-    private static Long amount(String message) {
+    private static Amount amount(String message) {
         Matcher matcher = AMOUNT.matcher(message);
         Long found = null;
         while (matcher.find()) {
             String[] units = matcher.group(1).replace(",", "").split("\\.", -1);
             long paise = Long.parseLong(units[0]) * 100L;
             if (units.length > 1) paise += Integer.parseInt(units[1]) * (units[1].length() == 1 ? 10 : 1);
-            if (paise <= 0 || paise > 999_999_999_999L || (found != null && found != paise)) return null;
+            if (paise <= 0 || paise > 999_999_999_999L || (found != null && found != paise)) return new Amount(null, true);
             found = paise;
         }
-        return found;
+        return new Amount(found, false);
     }
 
     private static String party(String direction, String message) {
         if (direction.equals("unknown")) return null;
         String separator = direction.equals("incoming") ? "from" : "to|at";
-        Matcher counterparty = rule("\\b(?:" + separator + ")\\s+(.{2,90}?)(?=\\s+(?:(?:with\\s+)?(?:upi|ref|rrn|utr|vpa)\\b|on\\s+\\d|using\\b|via\\b|successfully\\b|has been\\b)|[;\\r\\n]|\\.(?:\\s|$)|$)").matcher(message);
+        Matcher counterparty = rule("\\b(?:" + separator + ")\\s*:?\\s+(.{2,90}?)(?=\\s+(?:(?:with\\s+)?(?:upi|ref|rrn|utr|vpa)\\b|on\\s+\\d|using\\b|via\\b|successfully\\b|has been\\b)|[;\\r\\n]|\\.(?:\\s|$)|$)").matcher(message);
         while (counterparty.find()) {
             String value = counterparty.group(1).strip().replaceAll("\\s+", " ");
             if (value.matches("[\\p{L}][\\p{L}\\p{M}\\d .&'’_-]{1,69}") &&
