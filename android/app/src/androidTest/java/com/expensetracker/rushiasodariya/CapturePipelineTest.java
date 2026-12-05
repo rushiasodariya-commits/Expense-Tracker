@@ -43,14 +43,19 @@ public class CapturePipelineTest {
         assertEquals(expected, BankSmsNotice.defaultSmsPackage(context));
 
         var refreshed = new AtomicReference<JSObject>();
+        var resumed = new CountDownLatch(1);
         try (var store = new CaptureStore(context); var activity = ActivityScenario.launch(MainActivity.class)) {
             store.bind(OWNER, System.currentTimeMillis() + 60_000);
             try {
+                activity.moveToState(Lifecycle.State.STARTED);
                 activity.onActivity(main -> {
                     var plugin = (ExpenseNativePlugin) main.getBridge().getPlugin("ExpenseNative").getInstance();
                     assertNotNull(plugin);
                     var stateCall = new PluginCall(null, "ExpenseNative", "state", "captureState", new JSObject().put("owner", OWNER)) {
-                        @Override public void resolve(JSObject result) { refreshed.set(result); }
+                        @Override public void resolve(JSObject result) {
+                            refreshed.set(result);
+                            resumed.countDown();
+                        }
                         @Override public void reject(String message) { fail(message); }
                     };
                     plugin.addListener(new PluginCall(null, "ExpenseNative", "resume", "addListener",
@@ -58,10 +63,8 @@ public class CapturePipelineTest {
                         @Override public void resolve(JSObject ignored) { plugin.captureState(stateCall); }
                     });
                 });
-                activity.moveToState(Lifecycle.State.CREATED);
-                refreshed.set(null);
                 activity.moveToState(Lifecycle.State.RESUMED);
-                assertNotNull("Returning to the app must refresh the bridge state", refreshed.get());
+                assertTrue("Returning to the app must refresh the bridge state", resumed.await(10, TimeUnit.SECONDS));
                 assertEquals(expected, refreshed.get().getString("bankSmsApp"));
                 assertTrue(refreshed.get().getBoolean("defaultSmsAppDetected"));
             } finally {
