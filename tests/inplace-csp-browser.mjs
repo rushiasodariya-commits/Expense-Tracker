@@ -475,7 +475,11 @@ async function checkUpi(page, databaseChunk) {
   await page.getByRole('article').getByText('+₹100.00', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' }).click();
-  assert.equal(await page.getByRole('link', { name: 'Transaction Inbox', exact: true }).count(), 1);
+  const shortcut = page.getByRole('link', { name: 'Transaction Inbox', exact: true });
+  await shortcut.waitFor();
+  assert.equal(await shortcut.count(), 1);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await page.getByRole('heading', { name: 'Accounts & Settings' }).waitFor();
   console.log('Verified Inbox navigation, saved suggestions, outgoing split, incoming confirmation, and ignored payment history.');
 }
 
