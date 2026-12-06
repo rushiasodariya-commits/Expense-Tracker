@@ -3,9 +3,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Bell, ChevronDown, CircleCheck, Inbox, Landmark, MessageSquare, Smartphone, type LucideIcon } from 'lucide-react';
 import SettingsRow from './SettingsRow';
+import SmsSynchronizationTest from './SmsSynchronizationTest';
 import { useInboxSummary, useTrackingStatus } from '../lib/upi/presentation';
 import '../pages/settings-design.css';
-import { bankSmsApps, expenseNative, hdfcCaptureSource, paymentApps,
+import { bankSmsApps, expenseNative, hdfcCaptureSource, paymentApps, smsInboxTestAvailable,
   type CapturePreferences, type CaptureState, type NotificationSelfTestStatus } from '../lib/native';
 import { useOwnerStore } from '../lib/ownerPreferences';
 import { captureAvailable, captureKey, inboxAction, inboxKey, preferencesKey, setSmartSuggestions, smartSuggestionsEnabled,
@@ -237,11 +238,18 @@ export default function AutomaticTracking() {
     </div>
   </div>;
 
+  const header = <header className="phase-header">
+    <Link to="/accounts" className="phase-icon-button" aria-label="Back to Accounts & Settings"><ArrowLeft size={20} aria-hidden="true" /></Link>
+    <h1>Automatic Tracking</h1>
+  </header>;
+
+  if (smsInboxTestAvailable) return <div className="phase-page settings-page tracking-page">
+    {header}
+    <SmsSynchronizationTest key={owner} />
+  </div>;
+
   return <div className="phase-page settings-page tracking-page">
-    <header className="phase-header">
-      <Link to="/accounts" className="phase-icon-button" aria-label="Back to Accounts & Settings"><ArrowLeft size={20} aria-hidden="true" /></Link>
-      <h1>Automatic Tracking</h1>
-    </header>
+    {header}
     <section className="phase-card tracking-status" aria-label="Tracking status">
       <div className="tracking-status-line">
         <span className={status.active ? 'settings-icon phase-positive' : 'settings-icon'}><Icon size={20} aria-hidden="true" /></span>

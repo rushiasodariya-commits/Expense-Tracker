@@ -159,7 +159,7 @@ final class BankSmsNotice {
         return new Alert(result, postedAt);
     }
 
-    private static boolean bankSender(CharSequence sender) {
+    static boolean bankSender(CharSequence sender) {
         return sender != null && sender.length() <= 24 && SENDER.matcher(PaymentNotice.normalize(sender.toString())).matches();
     }
 }

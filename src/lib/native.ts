@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import type { Observation } from './upi/model';
 
 export const nativeAndroid = import.meta.env.MODE.startsWith('android-') && Capacitor.getPlatform() === 'android';
+export const smsInboxTestAvailable = nativeAndroid && import.meta.env.MODE === 'android-demo';
 export const androidCallback = 'com.expensetracker.rushiasodariya://auth/callback';
 export const hdfcCaptureSource = 'com.snapwork.hdfc';
 

@@ -12,7 +12,7 @@ import { browserWorkspaceOwner, demoOwnerId, isDemo, isMultiuser, uiSettingsKey 
 import { moveToTrash, refreshLedger, restoreTrash } from './lib/transactions';
 import { setSharedInbox, sharedInboxOwner } from './lib/shareInbox';
 import { statementImportEnabled } from './lib/statements/availability';
-import { expenseNative, nativeAndroid } from './lib/native';
+import { expenseNative, nativeAndroid, smsInboxTestAvailable } from './lib/native';
 import { inboxAvailable, useNativeCaptureSync } from './lib/upi/inbox';
 import QuickEntry from './components/QuickEntry';
 import PrivacyLock from './components/PrivacyLock';
@@ -113,7 +113,7 @@ function Workspace() {
               <Route path="/history" element={<History />} />
               <Route path="/analytics" element={<Analytics />} />
               <Route path="/accounts" element={<Accounts />} />
-              {inboxAvailable && <Route path="/accounts/tracking" element={<AutomaticTracking />} />}
+              {(inboxAvailable || smsInboxTestAvailable) && <Route path="/accounts/tracking" element={<AutomaticTracking />} />}
               <Route path="/friends" element={<Friends />} />
               <Route path="/automation" element={<Automation />} />
               {StatementImport && <Route path="/statements" element={<StatementImport />} />}

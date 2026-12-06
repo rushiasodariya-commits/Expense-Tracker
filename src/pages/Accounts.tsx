@@ -11,7 +11,7 @@ import { useUIStore } from '../stores/useUIStore';
 import { formatCurrency } from '../lib/utils';
 import { isDemo } from '../lib/owner';
 import { useOwnerPreferences } from '../lib/ownerPreferences';
-import { expenseNative, nativeAndroid } from '../lib/native';
+import { expenseNative, nativeAndroid, smsInboxTestAvailable } from '../lib/native';
 import { inboxAvailable } from '../lib/upi/inbox';
 import { useInboxSummary, useTrackingStatus } from '../lib/upi/presentation';
 import { statementImportEnabled } from '../lib/statements/availability';
@@ -158,11 +158,12 @@ export default function Accounts() {
         </details>
       </Group>
       <Group title="Automation">
-        {inboxAvailable && <>
-          <SettingsRow icon={Bell} title="Automatic Tracking" summary={status.label} to="/accounts/tracking" />
+        {(inboxAvailable || smsInboxTestAvailable) &&
+          <SettingsRow icon={Bell} title="Automatic Tracking" summary={smsInboxTestAvailable ? 'SMS Synchronization Test' : status.label}
+            to="/accounts/tracking" />}
+        {inboxAvailable &&
           <SettingsRow icon={Inbox} title="Transaction Inbox" to="/inbox"
-            summary={inbox.isError ? 'Open Inbox to retry sync' : inbox.isPending ? undefined : count + ' pending'} />
-        </>}
+            summary={inbox.isError ? 'Open Inbox to retry sync' : inbox.isPending ? undefined : count + ' pending'} />}
         <SettingsRow icon={Repeat} title="Subscriptions" to="/subscriptions" />
       </Group>
       <Group title="Preferences and data">
