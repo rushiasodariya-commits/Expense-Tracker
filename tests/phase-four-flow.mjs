@@ -110,10 +110,12 @@ export async function checkPhaseFour({ call, js, until, click, button, root, siz
   await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
   await until(legendButton + '.getAttribute("aria-pressed") === "true"');
-  await navigate('/accounts', 'Home widgets');
+  await navigate('/accounts?panel=preferences', 'Home widgets');
+  await js("[...document.querySelectorAll('summary')].find(el => el.textContent.trim() === 'Home widgets').click()");
   await click('Show Monthly insights');
   await click('Show Upcoming subscriptions');
   await click('Move Upcoming subscriptions earlier');
+  await js("[...document.querySelectorAll('summary')].find(el => el.textContent.trim() === 'Category colors').click()");
   await field('Category to color', 'food');
   await field('Category color', '#529fef');
   await visible('Restore default color');

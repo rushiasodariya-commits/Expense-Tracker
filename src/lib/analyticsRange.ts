@@ -2,6 +2,13 @@ import { ledgerDayStart, ledgerTimezone, localDate } from './ledger';
 
 export type DateRange = '7d' | 'month' | '3m' | '6m' | 'all';
 export const defaultDateRange: DateRange = 'month';
+export const dateRanges: { label: string; value: DateRange }[] = [
+  { label: '7D', value: '7d' },
+  { label: 'This Month', value: 'month' },
+  { label: '3M', value: '3m' },
+  { label: '6M', value: '6m' },
+  { label: 'All', value: 'all' },
+];
 
 const monthCounts = { month: 1, '3m': 3, '6m': 6 };
 const dayMilliseconds = 86_400_000;

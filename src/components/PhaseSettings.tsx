@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown } from 'lucide-react';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
 import { homeWidgets, preferenceDefaults, useOwnerPreferences, useOwnerStore, type Favorite, type OwnerPreferences } from '../lib/ownerPreferences';
 import { makePin, pinHash } from '../lib/privateFiles';
@@ -71,17 +72,19 @@ export default function PhaseSettings() {
       <div className="phase-actions">
         {'vibrate' in navigator && <button type="button" className="phase-chip" aria-pressed={prefs.haptics} onClick={() => update({ haptics: !prefs.haptics })}>Keypad haptics</button>}
       </div>
-      <form className="phase-list-line mt-2" onSubmit={event => { event.preventDefault(); void togglePin(); }}>
-        <h3 className="font-semibold">App lock PIN</h3>
+      <details className="phase-list-line settings-disclosure">
+        <summary>App lock PIN <ChevronDown size={17} aria-hidden="true" /></summary>
+        <form onSubmit={event => { event.preventDefault(); void togglePin(); }}>
         <p className="phase-muted">The PIN locks the app when opened on this browser. On-device data remains readable to someone with access to browser storage.</p>
         <label className="block mt-2">{prefs.lock ? 'Current PIN' : 'New PIN'}<input className="phase-field mt-1" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={pin} onChange={event => setPin(event.target.value)} /></label>
         {!prefs.lock && <label className="block mt-2">Confirm PIN<input className="phase-field mt-1" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>}
         <button className="phase-chip mt-2" disabled={working || !pin}>{prefs.lock ? 'Remove app lock' : 'Enable app lock'}</button>
         {error && <p role="alert" className="phase-negative">{error}</p>}
-      </form>
+        </form>
+      </details>
     </section>
-    <section className="phase-card">
-      <h2 className="font-semibold">Quick categories and favorites</h2>
+    <details className="phase-card settings-disclosure">
+      <summary>Quick categories and favorites <ChevronDown size={17} aria-hidden="true" /></summary>
       <p className="phase-muted">Pin categories in the order you want them shown on Home.</p>
       <div className="phase-actions">{categories.map(category => {
         const active = prefs.pinnedCategories.includes(category.id);
@@ -114,9 +117,9 @@ export default function PhaseSettings() {
         <button type="button" className="phase-chip" onClick={() => setEditing(false)}>Cancel</button>
         <button className="phase-chip" disabled={Boolean(favorite.amount && parseMinorUnits(favorite.amount) === null)}>Save favorite</button>
       </form>}
-    </section>
-    <section className="phase-card">
-      <h2 className="font-semibold">Category colors</h2>
+    </details>
+    <details className="phase-card settings-disclosure">
+      <summary>Category colors <ChevronDown size={17} aria-hidden="true" /></summary>
       <div className="phase-form-grid mt-2">
         <label>Category to color<select className="phase-field" value={colorCategory} onChange={event => setColorCategory(event.target.value)}>
           <option value="">Choose category</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
@@ -124,18 +127,18 @@ export default function PhaseSettings() {
           onChange={event => update({ categoryColors: { ...prefs.categoryColors, [colorCategory]: event.target.value } })} /></label>
       </div>
       {!!prefs.categoryColors?.[colorCategory] && <button className="phase-chip mt-2" onClick={() => update({ categoryColors: Object.fromEntries(Object.entries(prefs.categoryColors ?? {}).filter(([id]) => id !== colorCategory)) })}>Restore default color</button>}
-    </section>
-    <section className="phase-card">
-      <h2 className="font-semibold">Home widgets</h2>
+    </details>
+    <details className="phase-card settings-disclosure">
+      <summary>Home widgets <ChevronDown size={17} aria-hidden="true" /></summary>
       {order.map((widget, index) => <div className="phase-between phase-list-line flex-wrap" key={widget}>
         <span className="phase-grow">{widget}</span>
-        <button className="phase-chip" aria-label={`Move ${widget} earlier`} disabled={!index} onClick={() => update({ widgets: reorder(order, index, -1), hiddenWidgets: hidden })}>↑</button>
-        <button className="phase-chip" aria-label={`Move ${widget} later`} disabled={index === order.length - 1} onClick={() => update({ widgets: reorder(order, index, 1), hiddenWidgets: hidden })}>↓</button>
+        <button className="phase-chip" aria-label={`Move ${widget} earlier`} disabled={!index} onClick={() => update({ widgets: reorder(order, index, -1), hiddenWidgets: hidden })}><ArrowUp size={16} aria-hidden="true" /></button>
+        <button className="phase-chip" aria-label={`Move ${widget} later`} disabled={index === order.length - 1} onClick={() => update({ widgets: reorder(order, index, 1), hiddenWidgets: hidden })}><ArrowDown size={16} aria-hidden="true" /></button>
         <button className="phase-chip" aria-label={`${hidden.includes(widget) ? 'Show' : 'Hide'} ${widget}`} onClick={() => update({ widgets: order, hiddenWidgets: hidden.includes(widget) ? hidden.filter(name => name !== widget) : [...hidden, widget] })}>
           {hidden.includes(widget) ? 'Show' : 'Hide'}
         </button>
       </div>)}
       <button className="phase-chip mt-3" onClick={() => update({ widgets: preferenceDefaults.widgets, hiddenWidgets: preferenceDefaults.hiddenWidgets })}>Reset widgets</button>
-    </section>
+    </details>
   </>;
 }

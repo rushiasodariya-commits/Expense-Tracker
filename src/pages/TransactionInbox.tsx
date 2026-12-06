@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bell, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bell, ChevronRight, Inbox, X } from 'lucide-react';
 import { datedPosting } from '../lib/automation';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
 import { ledgerTimezone, localDate, parseMinorUnits, readNote } from '../lib/ledger';
@@ -12,7 +12,8 @@ import { friendLedger, saveFriend } from '../lib/planning/store';
 import { powerSync } from '../lib/powersync/db';
 import { memberAmount, refundShares, SELF } from '../lib/sharedMath';
 import { isRefundablePosting, refreshLedger, type Posting } from '../lib/transactions';
-import { captureAvailable, confirmedPayments, inboxAction, inboxKey, smartSuggestionsEnabled, useCaptureState, useInbox, useQueuedPayments } from '../lib/upi/inbox';
+import { captureAvailable, reviewedPayments, inboxAction, inboxKey, smartSuggestionsEnabled } from '../lib/upi/inbox';
+import { useInboxSummary, useTrackingStatus } from '../lib/upi/presentation';
 import { confirmPayments, paymentDuplicates, type PaymentReview } from '../lib/upi/confirm';
 import { canBulkReview, classifications, inboxShares, optionsFor, paymentStatusLabels, type Classification, type InboxPayment } from '../lib/upi/model';
 import { suggestPayment, type FriendLedger, type NamedRecord } from '../lib/upi/suggestions';
@@ -100,7 +101,7 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
     setError('');
     try {
       await inboxAction(owner, action, payment);
-      await onSaved(action === 'later' ? 'Payment snoozed for a day.' : 'Payment dismissed.');
+      await onSaved(action === 'later' ? 'Payment snoozed for a day.' : 'Payment ignored.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update the payment.');
     } finally {
@@ -284,7 +285,7 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
             <button className="phase-save" type="submit" disabled={busy || !classification || !draft.account || !dateReady ||
               !amount || !!splitProblem || canVerify && !draft.verified}>{busy ? 'Saving…' : draft.existing ? 'Link entry' : 'Confirm payment'}</button>
             <button className="phase-chip" type="button" disabled={busy} onClick={() => void act('later')}>Review later</button>
-            <button className="phase-link" type="button" disabled={busy} onClick={() => void act('dismiss')}>Dismiss</button>
+            <button className="phase-chip" type="button" disabled={busy} onClick={() => void act('dismiss')}>Ignore</button>
           </div>
         </form>
       </Dialog.Content>
@@ -292,12 +293,29 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
   </Dialog.Root>;
 }
 
+const views = [['pending', 'Pending'], ['confirmed', 'Confirmed'], ['ignored', 'Ignored']] as const;
+const displayDay = new Intl.DateTimeFormat('en-IN', { timeZone: ledgerTimezone, dateStyle: 'medium' });
+
+function PaymentIdentity({ party, source, direction, amount }: { party: string; source: string; direction: InboxPayment['direction']; amount: number | null }) {
+  const incoming = direction === 'incoming';
+  const outgoing = direction === 'outgoing';
+  const Icon = incoming ? ArrowDownLeft : outgoing ? ArrowUpRight : Bell;
+  return <>
+    <span className={incoming ? 'inbox-payment-icon phase-positive' : 'inbox-payment-icon'}><Icon size={18} aria-hidden="true" /></span>
+    <div className="inbox-name"><strong title={party}>{party}</strong><p className="phase-muted">{source}</p></div>
+    <div className="inbox-amount">
+      <strong className={incoming ? 'phase-money phase-positive' : 'phase-money'}>{amount !== null && (incoming ? '+' : outgoing ? '−' : '')}{showAmount(amount)}</strong>
+      <small>{incoming ? 'Incoming' : outgoing ? 'Outgoing' : 'Direction unknown'}</small>
+    </div>
+  </>;
+}
+
 export default function TransactionInbox() {
   const owner = useOwnerStore(state => state.owner);
   const client = useQueryClient();
-  const inbox = useInbox();
-  const capture = useCaptureState();
-  const queue = useQueuedPayments();
+  const { inbox, synced: rows, local, count } = useInboxSummary();
+  const { tracking: capture, status } = useTrackingStatus();
+  const [view, setView] = useState<typeof views[number][0]>('pending');
   const accounts = useAccounts(true).data ?? [];
   const categories = useCategories().data ?? [];
   const [selected, setSelected] = useState<string | null>(null);
@@ -310,7 +328,11 @@ export default function TransactionInbox() {
     const timer = window.setInterval(() => setAsOf(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  const prior = useQuery({ queryKey: [...inboxKey, 'confirmed', owner], queryFn: () => confirmedPayments(owner), refetchOnWindowFocus: 'always' });
+  const prior = useQuery({ queryKey: [...inboxKey, 'confirmed', owner], queryFn: () => reviewedPayments(owner), refetchOnWindowFocus: 'always' });
+  const ignored = useQuery({
+    queryKey: [...inboxKey, 'ignored', owner], queryFn: () => reviewedPayments(owner, 'dismissed'),
+    enabled: view === 'ignored', refetchOnWindowFocus: 'always', refetchOnMount: 'always',
+  });
   const data = useQuery({
     queryKey: ['upi-review', owner],
     queryFn: async () => ({
@@ -318,15 +340,14 @@ export default function TransactionInbox() {
       postings: await powerSync.getAll<Posting>('SELECT * FROM transactions WHERE user_id=? ORDER BY occurred_at DESC', [owner]),
     }),
   });
-  const rows = inbox.data ?? [];
   const ledger = data.data?.ledger ?? emptyLedger;
   const suggest = (payment: InboxPayment) => suggestPayment(payment, {
     owner, accounts, categories, ledger, confirmed: prior.data ?? [], mappings: capture.data?.accounts ?? {},
     enabled: captureAvailable ? capture.data?.suggestions ?? false : smartSuggestionsEnabled(owner),
   });
   const current = rows.find(row => row.id === selected);
-  const local = (queue.data ?? []).filter(row => row.status !== 'failed' && row.status !== 'cancelled');
   const bulk = rows.filter(row => canBulkReview(row) && row.occurred_at && suggest(row).simple);
+  const eligible = new Set(bulk.map(row => row.id));
   const selectedBulk = bulk.filter(row => chosen.includes(row.id));
 
   async function saved(text: string) {
@@ -335,11 +356,11 @@ export default function TransactionInbox() {
     await Promise.all([client.invalidateQueries({ queryKey: inboxKey }), client.invalidateQueries({ queryKey: ['upi-review'] }), refreshLedger(client)]);
   }
 
-  async function confirmBulk() {
+  async function confirmSelection(payments: InboxPayment[]) {
     setBusy(true);
     setFailure('');
     try {
-      const pairs = await Promise.all(selectedBulk.map(async payment => {
+      const pairs = await Promise.all(payments.map(async payment => {
         const prediction = suggest(payment);
         const draft = initialReview(payment, prediction);
         if (!draft.classification) throw new Error('Review the classification for this payment.');
@@ -348,9 +369,10 @@ export default function TransactionInbox() {
         if (duplicates.length) throw new Error('A selected payment may already be recorded. Review it individually.');
         return { payment, draft: { ...draft, classification: draft.classification } };
       }));
-      await confirmPayments(owner, pairs);
-      setChosen([]);
-      await saved('Selected payments confirmed.');
+      const result = await confirmPayments(owner, pairs);
+      setChosen(ids => ids.filter(id => !payments.some(row => row.id === id)));
+      await saved(payments.length > 1 ? 'Selected payments confirmed.' :
+        result[0]?.status === 'already_confirmed' ? 'This payment was already confirmed.' : 'Payment confirmed. Ledger sync will update the balances.');
     } catch (cause) {
       setFailure(cause instanceof Error ? cause.message : 'Could not confirm the selection.');
     } finally {
@@ -358,56 +380,113 @@ export default function TransactionInbox() {
     }
   }
 
-  return <div className="phase-page">
+
+  const history = view === 'confirmed' ? prior : ignored;
+  const showing = view === 'pending' ? rows : history.data ?? [];
+  const byDay = new Map<string, InboxPayment[]>();
+  for (const row of showing) {
+    const day = row.occurred_on ?? localDate(new Date(row.occurred_at ?? row.last_posted_at));
+    const items = byDay.get(day) ?? [];
+    items.push(row);
+    byDay.set(day, items);
+  }
+
+  return <div className="phase-page inbox-page">
     <header className="phase-header">
-      <Link to="/" className="phase-icon-button" aria-label="Back to Home"><ArrowLeft size={20} /></Link>
-      <div className="phase-grow"><h1>Transaction Inbox</h1>
-        <p className="phase-muted">Review detected UPI payments before adding them to your ledger.</p></div>
-      <Link to="/accounts" className="phase-icon-button" aria-label="Automatic Tracking settings"><Bell size={19} /></Link>
+      <Link to="/" className="phase-icon-button" aria-label="Back to Home"><ArrowLeft size={20} aria-hidden="true" /></Link>
+      <div className="phase-grow"><h1>Transaction Inbox</h1></div>
+      <Link to="/accounts/tracking" className="phase-icon-button" aria-label="Automatic Tracking settings"><Bell size={19} aria-hidden="true" /></Link>
     </header>
-    <div className="grid gap-3">
-      {notice && <p role="status">{notice}</p>}
-      {failure && <p role="alert" className="phase-negative">{failure}</p>}
-      {inbox.isError && <p className="phase-muted" role="status">Inbox sync is unavailable. <button className="phase-link" onClick={() => void inbox.refetch()}>Retry</button></p>}
-      {inbox.isPending && <p className="phase-muted" role="status">Loading payments…</p>}
-      {(rows.length > 0 || local.length > 0) &&
-        <p className="phase-muted">Recorded balances can differ from your bank while payments are awaiting review or reconciliation.</p>}
-      {!inbox.isPending && !inbox.isError && !rows.length && !local.length && <p className="phase-muted">No detected payments need review.</p>}
-      {local.map(row => <div className="phase-card phase-between" key={row.id}>
-        <div><strong>{row.party || 'UPI payment'}</strong><p className="phase-muted">{names[row.source]} · Waiting for sync</p></div>
-        <span className="phase-money">{showAmount(row.amount_cents)}</span>
+    <Link to="/accounts/tracking" className="inbox-tracking">
+      <span className={status.active ? 'inbox-dot active' : 'inbox-dot'} aria-hidden="true" />{status.label}
+      <ChevronRight size={15} aria-hidden="true" />
+    </Link>
+    {!inbox.isPending && !inbox.isError && <dl className="phase-card inbox-summary" aria-label="Pending payments">
+      <div><dt>Total pending</dt><dd>{count}</dd></div>
+      <div><dt>Ready to confirm</dt><dd>{bulk.length}</dd></div>
+      <div><dt>Needs review</dt><dd>{rows.length - bulk.length}</dd></div>
+    </dl>}
+    <div className="inbox-views" role="group" aria-label="Inbox view">
+      {views.map(([value, label]) => <button type="button" className="phase-chip" key={value}
+        aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>)}
+    </div>
+
+    {notice && <p role="status" className="phase-card">{notice}</p>}
+    {failure && <p role="alert" className="phase-card phase-negative">{failure}</p>}
+    {view === 'pending' && <>
+      {inbox.isError && <p className="phase-card" role="status">Inbox sync is unavailable. <button className="phase-link" onClick={() => void inbox.refetch()}>Retry</button></p>}
+      {inbox.isPending && <p className="phase-card phase-muted" role="status">Loading payments…</p>}
+      {!inbox.isPending && !inbox.isError && count === 0 && <div className="phase-card inbox-empty">
+        <Inbox size={25} aria-hidden="true" />
+        <h2>No pending transactions</h2>
+        <p className="phase-muted">{captureAvailable && !status.active ? status.description : 'Detected payments will appear here for review before they enter your ledger.'}</p>
+        {captureAvailable && !status.active && <Link className="phase-chip" to="/accounts/tracking">Open Automatic Tracking</Link>}
+      </div>}
+      {bulk.length > 0 && <div className="phase-card inbox-bulk">
+        <div><h2>Confirm in bulk</h2><p className="phase-muted">{bulk.length} eligible · {selectedBulk.length} selected</p></div>
+        <div className="upi-actions">
+          <button type="button" className="phase-chip" disabled={busy} onClick={() => setChosen(selectedBulk.length ? [] : bulk.slice(0, 30).map(row => row.id))}>
+            {selectedBulk.length ? 'Clear selection' : bulk.length > 30 ? 'Select first 30' : 'Select ready'}
+          </button>
+          {selectedBulk.length > 0 && <button type="button" className="phase-save" disabled={busy || selectedBulk.length > 30}
+            onClick={() => void confirmSelection(selectedBulk)}>Confirm {selectedBulk.length} selected</button>}
+        </div>
+        {selectedBulk.length > 30 && <p className="phase-muted">Select up to 30 payments per confirmation.</p>}
+      </div>}
+      {local.length > 0 && <section className="inbox-day" aria-label="Waiting for sync">
+        <h2>{local.length} waiting for sync</h2>
+        {local.map(row => <div className="phase-card inbox-payment-line" key={row.id}>
+          <PaymentIdentity party={row.party ?? 'Detected payment'} source={names[row.source] ?? 'Android'}
+            direction={row.direction} amount={row.amount_cents} />
+        </div>)}
+      </section>}
+    </>}
+    {view !== 'pending' && (history.isPending ? <p className="phase-card phase-muted" role="status">Loading payments…</p>
+      : history.isError ? <p className="phase-card" role="status">Could not load these payments. <button className="phase-link" onClick={() => void history.refetch()}>Retry</button></p>
+      : !showing.length && <div className="phase-card inbox-empty"><Inbox size={25} aria-hidden="true" />
+        <h2>No {view} transactions</h2><p className="phase-muted">Payments you {view === 'confirmed' ? 'confirm' : 'ignore'} will appear here.</p>
       </div>)}
-      {rows.map(row => {
-        const Icon = row.direction === 'incoming' ? ArrowDownLeft : row.direction === 'outgoing' ? ArrowUpRight : Bell;
-        const prediction = suggest(row);
-        const simple = bulk.some(item => item.id === row.id);
-        const accountName = accounts.find(item => item.id === prediction.account)?.name;
-        const categoryName = categories.find(item => item.id === prediction.category)?.name;
+
+    {[...byDay].sort(([a], [b]) => b.localeCompare(a)).map(([day, payments]) => <section className="inbox-day" key={day}>
+      <h2><time dateTime={day}>{displayDay.format(new Date(day + 'T12:00:00+05:30'))}</time></h2>
+      {payments.map(row => {
+        const pending = view === 'pending';
+        const prediction = pending ? suggest(row) : null;
+        const simple = eligible.has(row.id);
+        const accountName = accounts.find(item => item.id === (prediction?.account || row.account_id))?.name;
+        const categoryName = categories.find(item => item.id === (prediction?.category || row.category_id))?.name;
         const held = row.review_after && Date.parse(row.review_after) > asOf;
-        const when = row.occurred_at ? displayTime.format(new Date(row.occurred_at)) :
-          (row.occurred_on ?? 'Notification ' + displayTime.format(new Date(row.last_posted_at)));
+        const when = row.occurred_at ? timeOfDay.format(new Date(row.occurred_at))
+          : 'Detected ' + timeOfDay.format(new Date(row.last_posted_at));
         return <article className="phase-card upi-payment" key={row.id}>
-          <div className="phase-between upi-payment-heading">
-            <div className="flex items-center gap-2"><Icon size={19} aria-hidden="true" />
-              <strong>{row.party || 'Counterparty unknown'}</strong></div>
-            <span className={row.direction === 'incoming' ? 'phase-money phase-positive' : 'phase-money'}>{showAmount(row.amount_cents)}</span>
+          <div className="inbox-payment-line">
+            <PaymentIdentity party={row.party ?? 'Detected payment'} source={row.sources.map(source => names[source] ?? 'Android').join(', ')}
+              direction={row.direction} amount={row.booked_amount_cents ?? row.amount_cents} />
           </div>
-          <p className="phase-muted">{when} · {row.sources.map(source => names[source] ?? 'Android').join(', ')}</p>
-          <p className={row.payment_status === 'debited_unresolved' || row.kind === 'reversal' ? 'phase-negative' : 'phase-muted'}>
-            {paymentStatusLabels[row.payment_status]}{held ? ' · Review later' : ''}{row.kind === 'reversal' ? ' · Reconciliation' : ''}
-          </p>
-          {prediction.classification && <p className="phase-muted">{[classifications[prediction.classification], accountName, categoryName].filter(Boolean).join(' · ')}</p>}
-          <div className="upi-actions">
-            <button type="button" className="phase-chip" onClick={() => { setNotice(''); setSelected(row.id); }}>Review</button>
-            {simple && <label className="flex gap-2"><input type="checkbox" checked={chosen.includes(row.id)} disabled={busy}
-              onChange={event => setChosen(ids => event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))} /> Select for bulk confirmation</label>}
+          <div className="inbox-payment-meta">
+            <span>{when}</span>
+            <span className={simple && pending ? 'phase-positive' : ''}>{pending ? held ? 'Snoozed' : simple ? 'Ready to confirm' : 'Needs review' : view === 'confirmed' ? 'Confirmed' : 'Ignored'}</span>
           </div>
+          {(accountName || categoryName || prediction?.classification) && <p className="phase-muted inbox-details">
+            {[accountName, categoryName ?? (prediction?.classification ? classifications[prediction.classification] : '')].filter(Boolean).join(' · ')}
+          </p>}
+          {pending && <details className="inbox-evidence">
+            <summary>Detection details</summary>
+            <p className="phase-muted">{paymentStatusLabels[row.payment_status]}{row.kind === 'reversal' ? ' · Reconciliation' : ''}</p>
+            <p className="phase-muted">Notification received {displayTime.format(new Date(row.last_posted_at))}</p>
+            {row.account_suffix && <p className="phase-muted">Detected account ending {row.account_suffix}</p>}
+          </details>}
+          {pending && <div className="upi-actions">
+            <button type="button" className="phase-chip" disabled={busy} onClick={() => { setNotice(''); setFailure(''); setSelected(row.id); }}>{simple ? 'Edit' : 'Review'}</button>
+            {simple && <>
+              <button type="button" className="phase-chip inbox-confirm" disabled={busy} onClick={() => void confirmSelection([row])}>Confirm</button>
+              <label className="inbox-select"><input type="checkbox" checked={chosen.includes(row.id)} disabled={busy}
+                onChange={event => setChosen(ids => event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))} /> Select</label>
+            </>}
+          </div>}
         </article>;
       })}
-      {selectedBulk.length > 0 && <button type="button" className="phase-save self-start" disabled={busy || selectedBulk.length > 30}
-        onClick={() => void confirmBulk()}>Confirm {selectedBulk.length} selected {selectedBulk.length === 1 ? 'payment' : 'payments'}</button>}
-      {selectedBulk.length > 30 && <p className="phase-muted">Select up to 30 payments per confirmation.</p>}
-    </div>
+    </section>)}
     {current && <PaymentSheet key={current.id + ':' + current.version} owner={owner} payment={current} suggested={suggest(current)} accounts={accounts}
       categories={categories} ledger={ledger} postings={data.data?.postings ?? []}
       previous={[...(prior.data ?? []), ...rows.filter(row => row.posting_id && !prior.data?.some(old => old.id === row.id))]}

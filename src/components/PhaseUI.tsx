@@ -39,7 +39,7 @@ export function PostingRow({ group, currency, onOpen }: { group: LogicalPosting;
         {icon ? createElement(icon, { size: 19, 'aria-hidden': true }) : <CategoryIcon name={row.category_name} icon={row.category_icon} id={row.category_id} />}
       </span>
       <span className="phase-grow">
-        <span className="phase-tx-name">{group.title}</span>
+        <span className="phase-tx-name" title={group.title}>{group.title}</span>
         <span className="phase-muted phase-tx-description">{[movement || friend || creditAgainstExpense ? group.type : row.category_name ?? group.type, method || description].filter(Boolean).join(' · ')}</span>
       </span>
       <span className={`phase-money ${incoming ? 'phase-positive' : ''}`}>

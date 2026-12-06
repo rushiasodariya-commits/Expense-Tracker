@@ -113,7 +113,7 @@ try {
       await jump('/', /your spending|expense tracker/i, 'signin');
     } else {
       if (device === 'light') {
-        await page.goto(`${origin}/#/accounts`);
+        await page.goto(`${origin}/#/accounts?panel=preferences`);
         await page.getByRole('combobox', { name: 'Theme' }).selectOption('light');
         await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
       }
@@ -159,7 +159,7 @@ try {
       await jump('/analytics', /insights|analytics/i, 'insights');
       await jump('/accounts', /settings|accounts/i, 'settings');
       if (device === 'desktop' || device === 'mobile') {
-        for (const [button, label] of [[/manage budgets/i, 'budget-manager'], [/manage categories/i, 'category-manager']]) {
+        for (const [button, label] of [[/^Budgets/i, 'budget-manager'], [/^Categories/i, 'category-manager']]) {
           await page.getByRole('button', { name: button }).click();
           await page.getByRole('dialog').getByRole('heading').first().waitFor();
           await take(label);
@@ -191,8 +191,8 @@ try {
       if (device === 'desktop' || device === 'mobile') {
         await page.getByRole('button', { name: /Import 4 transactions/ }).click();
         await page.getByText(/Imported 4 transactions/).waitFor();
-        await page.getByRole('button', { name: /^Inbox/i }).click();
-        await page.getByRole('heading', { name: /transaction inbox/i }).waitFor();
+        await page.getByRole('button', { name: /^Statement inbox/i }).click();
+        await page.getByRole('heading', { name: /statement inbox/i }).waitFor();
         await page.getByText('Synthetic Florist', { exact: true }).waitFor();
         await take('statement-inbox');
         await page.getByRole('button', { name: /Synthetic Florist/i }).first().click();

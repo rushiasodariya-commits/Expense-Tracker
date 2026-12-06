@@ -18,7 +18,7 @@ export async function checkPhaseTwo({ call, js, until, click, button, root, putF
   const ready = name => until('Boolean(' + button(name) + ' && !' + button(name) + '.disabled)');
   await call('Page.navigate', {url: root});
   await visible('Expense Tracker');
-  await navigate('/accounts', 'Payment tools');
+  await navigate('/accounts?panel=data', 'Import and sync');
   await navigate('/automation', 'Payment import');
   await field('Bank or UPI message', 'OTP 123456 for INR 500 payment');
   await click('Preview message');
@@ -41,7 +41,7 @@ export async function checkPhaseTwo({ call, js, until, click, button, root, putF
   await visible('match found.');
   assert.equal(await js(button('Confirm payment') + '.disabled'), true);
 
-  await navigate('/accounts', 'Payment tools');
+  await navigate('/accounts?panel=data', 'Import and sync');
   await click('Import Data');
   const csv = await putFile('fixture.csv', 'Date,Amount,Note,Account,Category\n2020-11-30,-45.50,Sample Corner,Bank,Food\n2020-11-30,-20.00,Mock CSV,Bank,Food\n');
   await call('DOM.enable');

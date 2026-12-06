@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Bell, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Bell, ChevronDown, CircleCheck, Inbox, Landmark, MessageSquare, Smartphone, type LucideIcon } from 'lucide-react';
+import SettingsRow from './SettingsRow';
+import { useInboxSummary, useTrackingStatus } from '../lib/upi/presentation';
+import '../pages/settings-design.css';
 import { bankSmsApps, expenseNative, hdfcCaptureSource, paymentApps,
   type CapturePreferences, type CaptureState, type NotificationSelfTestStatus } from '../lib/native';
 import { useOwnerStore } from '../lib/ownerPreferences';
 import { captureAvailable, captureKey, inboxAction, inboxKey, preferencesKey, setSmartSuggestions, smartSuggestionsEnabled,
-  useCaptureState, useCaptureSyncStatus, useInbox, useQueuedPayments, type CaptureSyncStatus } from '../lib/upi/inbox';
+  useCaptureSyncStatus, type CaptureSyncStatus } from '../lib/upi/inbox';
+import { useAccounts } from '../lib/hooks/queries';
 import { paymentStatusLabels } from '../lib/upi/model';
 
 const captureReasons: Record<string, string> = {
@@ -93,12 +97,24 @@ function TrackingDiagnostics({ last, sync, inboxError }: {
   </details>;
 }
 
-export default function AutomaticTracking({ accounts }: { accounts: { id: string; name: string | null }[] }) {
+function Switch({ label, summary, icon: Icon, checked, disabled, onChange }: {
+  label: string; summary?: string; icon?: LucideIcon; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void;
+}) {
+  return <label className="tracking-switch-row">
+    {Icon && <span className="settings-icon"><Icon size={17} aria-hidden="true" /></span>}
+    <span className="settings-link-copy"><strong>{label}</strong>{summary && <small>{summary}</small>}</span>
+    <input type="checkbox" role="switch" aria-label={label} className="tracking-switch" checked={checked}
+      disabled={disabled} onChange={event => onChange(event.target.checked)} />
+  </label>;
+}
+
+export default function AutomaticTracking() {
   const owner = useOwnerStore(state => state.owner);
   const client = useQueryClient();
-  const tracking = useCaptureState();
-  const synced = useInbox();
-  const queued = useQueuedPayments();
+  const { tracking, status } = useTrackingStatus();
+  const { inbox, synced, queued, count } = useInboxSummary();
+  const { data: accounts = [] } = useAccounts();
+  const [setupStep, setSetupStep] = useState(0);
   const captureSync = useCaptureSyncStatus();
   const [suggestions, setSuggestions] = useState(() => smartSuggestionsEnabled(owner));
   const [busy, setBusy] = useState(false);
@@ -155,7 +171,7 @@ export default function AutomaticTracking({ accounts }: { accounts: { id: string
   }
 
   const suffixes = new Map<string, Set<string>>();
-  for (const payment of [...(synced.data ?? []), ...(queued.data ?? []).map(row => ({ ...row, sources: [row.source] }))]) {
+  for (const payment of [...synced, ...queued.map(row => ({ ...row, sources: [row.source] }))]) {
     if (!payment.account_suffix) continue;
     for (const source of payment.sources) {
       const list = suffixes.get(source) ?? new Set();
@@ -163,84 +179,170 @@ export default function AutomaticTracking({ accounts }: { accounts: { id: string
       suffixes.set(source, list);
     }
   }
-  const health = state && (state.storageProblem ? 'Device storage needs attention' :
-    !state.enabled ? 'Tracking is off' : !state.signedIn ? 'Paused until sign-in is refreshed' :
-      !state.permission ? 'Notification access is off' : state.connected ? 'Listening for selected payments' : 'Waiting for Android to connect the listener');
 
-  return <section className="p-card settings-card" aria-labelledby="automatic-tracking-title">
-    <div className="settings-section-heading">
-      <div className="flex items-center gap-2">
-        <span className="settings-icon"><Bell size={17} aria-hidden="true" /></span>
-        <h2 id="automatic-tracking-title">Automatic Tracking</h2>
-      </div>
+  const directionsAvailable = state && (state.incoming || state.outgoing);
+  const sourcesAvailable = state && (state.sources.length > 0 || state.bankSms);
+  const Icon = status.active ? CircleCheck : Bell;
+  const settingsButton = <button type="button" className="phase-chip" disabled={busy}
+    onClick={() => void run(() => expenseNative.notificationSettings())}>Manage Android notification access</button>;
+
+  const sources = state && <div className="tracking-source-list">
+    {Object.entries(paymentApps).map(([source, label]) => {
+      const enabled = state.sources.includes(source);
+      const mapsSms = source === hdfcCaptureSource && state.bankSms;
+      const canMap = enabled || mapsSms;
+      const mappedName = accounts.find(account => account.id === state.accounts[source])?.name;
+      const suffixMappings = Object.keys(state.accounts).filter(key => key.startsWith(source + '/'));
+      const endings = [...new Set([...(suffixes.get(source) ?? []), ...suffixMappings.map(key => key.split('/')[1])])];
+      return <div className="tracking-source" key={source}>
+        <Switch icon={source === hdfcCaptureSource ? Landmark : Smartphone} label={label} summary={enabled ? 'Enabled' : 'Off'} checked={enabled}
+          onChange={checked => update({ sources: checked ? [...state.sources, source] : state.sources.filter(value => value !== source) })} />
+        {canMap && <details className="tracking-source-mapping">
+          <summary><span>{mapsSms ? 'HDFC app and SMS mapping' : 'Account mapping'}<small>
+            {mappedName ?? 'Choose at review'}{suffixMappings.length ? ' · ' + suffixMappings.length + ' account ending' + (suffixMappings.length === 1 ? '' : 's') : ''}
+          </small></span><ChevronDown size={17} aria-hidden="true" /></summary>
+          <div className="tracking-fields">
+            {['', ...endings].map(suffix => {
+              const key = suffix ? source + '/' + suffix : source;
+              const missing = state.accounts[key] && !accounts.some(account => account.id === state.accounts[key]);
+              return <label className="grid gap-1 min-w-0" key={key}>
+                {suffix ? 'Account ending ' + suffix : 'Default account'}
+                <select className="phase-field" value={state.accounts[key] ?? ''} onChange={event => {
+                  const mapped = { ...state.accounts };
+                  if (event.target.value) mapped[key] = event.target.value;
+                  else delete mapped[key];
+                  update({ accounts: mapped });
+                }}>
+                  <option value="">Choose at review</option>
+                  {missing && <option value={state.accounts[key]}>Saved account unavailable</option>}
+                  {accounts.map(account => <option value={account.id} key={account.id}>{account.name}</option>)}
+                </select>
+              </label>;
+            })}
+          </div>
+        </details>}
+      </div>;
+    })}
+    <div className="tracking-source">
+      <Switch icon={MessageSquare} label="Bank Transaction SMS Alerts" checked={state.bankSms}
+        summary={state.bankSms ? 'Enabled · HDFC Bank' : 'Off · HDFC Bank'}
+        disabled={!state.bankSmsApp && !state.bankSms} onChange={checked => update({ bankSms: checked })} />
+      <details className="tracking-source-mapping">
+        <summary><span>SMS compatibility</span><ChevronDown size={17} aria-hidden="true" /></summary>
+        <p className="phase-muted">Uses alerts from your default Messages app. Only structured HDFC payment details sync. Verify the movement against your bank records before confirming it.</p>
+        <p className="phase-muted">{state.bankSmsApp ? bankSmsApps[state.bankSmsApp] + ' is your default Messages app.'
+          : state.defaultSmsAppDetected ? 'Choose Google Messages or Samsung Messages in Android’s default SMS app settings.'
+            : 'Android could not identify your default SMS app. Check Settings → Apps → Default apps → SMS app.'}</p>
+      </details>
     </div>
-    <Link className="phase-between phase-list-line" to="/inbox">Transaction Inbox <ChevronRight size={17} aria-hidden="true" /></Link>
-    <p className="phase-muted">{captureAvailable
-      ? 'Android notification access is a broad permission. Expense Tracker checks selected payment apps on this device and syncs structured payment details to your account. Android can pause the listener.'
-      : 'Set up notification capture from Automatic Tracking in the Android app. Review synced payments here.'}</p>
-    <label className="phase-list-line flex gap-2">
-      <input type="checkbox" checked={state?.suggestions ?? suggestions} onChange={event => toggleSuggestions(event.target.checked)}
-        disabled={busy || (captureAvailable && !state)} /> Smart suggestions
-    </label>
-    {captureAvailable && <>
-      <p className="phase-muted" role="status">{health ?? (tracking.isError ? 'Tracking status is unavailable. Reopen the app or refresh sign-in.' : 'Checking Android tracking status…')}</p>
-      {state && <p className="phase-muted">Notification access {state.permission ? 'granted' : 'off'} · {state.queued} queued on this device</p>}
-      {state && <TrackingDiagnostics last={state.lastNotification} sync={captureSync} inboxError={synced.isError} />}
-      <button type="button" className="phase-chip" disabled={busy} onClick={() => void run(() => expenseNative.notificationSettings())}>Manage Android notification access</button>
-      <div className="mt-3">
-        <button type="button" className="phase-chip" disabled={listenerTest === 'testing'} onClick={() => void testListener()}>Run listener self-test</button>
+  </div>;
+
+  return <div className="phase-page settings-page tracking-page">
+    <header className="phase-header">
+      <Link to="/accounts" className="phase-icon-button" aria-label="Back to Accounts & Settings"><ArrowLeft size={20} aria-hidden="true" /></Link>
+      <h1>Automatic Tracking</h1>
+    </header>
+    <section className="phase-card tracking-status" aria-label="Tracking status">
+      <div className="tracking-status-line">
+        <span className={status.active ? 'settings-icon phase-positive' : 'settings-icon'}><Icon size={20} aria-hidden="true" /></span>
+        <div role="status"><h2>{status.label}</h2><p className="phase-muted">{status.description}</p></div>
+      </div>
+      {state && <p className="phase-muted">Android notification access {state.permission ? 'granted' : 'off'}</p>}
+      {state && <Switch label="Enable automatic tracking" summary="Detect payments from your selected sources." checked={state.enabled}
+        disabled={busy || tracking.isError} onChange={checked => update({ enabled: checked })} />}
+      {captureAvailable && setupStep === 0 && <div className="tracking-actions">
+        {settingsButton}
+        {state && !state.permission && <button type="button" className="phase-save" onClick={() => setSetupStep(1)}>Set up tracking</button>}
+        {(tracking.isError || !!state?.permission && !state.connected) &&
+          <button type="button" className="phase-chip" disabled={tracking.isFetching} onClick={() => void tracking.refetch()}>Refresh status</button>}
+      </div>}
+    </section>
+
+    {captureAvailable && setupStep > 0 && <section className="phase-card tracking-guide" aria-labelledby="tracking-setup">
+      <div className="phase-between">
+        <h2 id="tracking-setup">Tracking setup</h2>
+        <button type="button" className="phase-link tracking-text-button" onClick={() => setSetupStep(0)}>Finish later</button>
+      </div>
+      <p className="phase-muted" aria-live="polite">Step {setupStep} of 3</p>
+      {setupStep === 1 && <>
+        <h3>Give notification access</h3>
+        <p className="phase-muted">Android gives the listener broad notification access. Expense Tracker checks selected sources on this device and syncs structured payment details to your account for review.</p>
+        <div className="tracking-actions">{settingsButton}
+          <button type="button" className="phase-chip" disabled={tracking.isFetching} onClick={() => void tracking.refetch()}>Check access</button>
+          <button type="button" className="phase-save" disabled={!state?.permission || tracking.isError} onClick={() => setSetupStep(2)}>Continue</button>
+        </div>
+      </>}
+      {setupStep === 2 && <>
+        <h3>Choose payment sources</h3>
+        <p className="phase-muted">Open an account mapping to prefill the account during review.</p>
+        <fieldset className="tracking-fields" disabled={busy || tracking.isError}>{sources}</fieldset>
+        <div className="tracking-actions">
+          <button type="button" className="phase-chip" onClick={() => setSetupStep(1)}>Back</button>
+          <button type="button" className="phase-save" disabled={!sourcesAvailable || busy} onClick={() => setSetupStep(3)}>Continue</button>
+        </div>
+      </>}
+      {setupStep === 3 && <>
+        <h3>Verify tracking</h3>
+        <p className="phase-muted">Choose the payments you want to track, then enable tracking and check the status above.</p>
+        <fieldset className="tracking-fields" disabled={busy || tracking.isError}>
+          <Switch label="Track incoming payments" checked={state?.incoming ?? false} onChange={checked => update({ incoming: checked })} />
+          <Switch label="Track outgoing payments" checked={state?.outgoing ?? false} onChange={checked => update({ outgoing: checked })} />
+        </fieldset>
+        <div className="tracking-actions">
+          <button type="button" className="phase-chip" onClick={() => setSetupStep(2)}>Back</button>
+          <button type="button" className="phase-chip" disabled={tracking.isFetching} onClick={() => void tracking.refetch()}>Check status</button>
+          {!state?.enabled && <button type="button" className="phase-save" disabled={busy || !state?.permission || !directionsAvailable || !sourcesAvailable}
+            onClick={() => update({ enabled: true })}>Enable tracking</button>}
+          {status.active && <button type="button" className="phase-save" onClick={() => setSetupStep(0)}>Done</button>}
+        </div>
+      </>}
+    </section>}
+
+    {notice && <p className="phase-card" role="status">{notice}</p>}
+    <section className="settings-group" aria-label="Transaction review">
+      <SettingsRow icon={Inbox} to="/inbox" title="Transaction Inbox"
+        summary={inbox.isError ? 'Open Inbox to retry sync' : inbox.isPending ? 'Loading payments…' : (count + ' pending · Review detected payments')} />
+    </section>
+    {setupStep === 0 && <>
+      <section className="phase-card tracking-panel">
+        <h2>Tracking preferences</h2>
+        <fieldset className="tracking-fields" disabled={busy || captureAvailable && (!state || tracking.isError)}>
+          {state && <>
+            <Switch label="Track incoming payments" checked={state.incoming} onChange={checked => update({ incoming: checked })} />
+            <Switch label="Track outgoing payments" checked={state.outgoing} onChange={checked => update({ outgoing: checked })} />
+          </>}
+          <Switch label="Smart suggestions" summary="Prefill details when you review a payment."
+            checked={state?.suggestions ?? suggestions} onChange={toggleSuggestions} />
+        </fieldset>
+      </section>
+      {state && <section className="phase-card tracking-panel">
+        <h2>Payment sources</h2>
+        <fieldset className="tracking-fields" disabled={busy || tracking.isError}>{sources}</fieldset>
+      </section>}
+    </>}
+    <details className="phase-card settings-disclosure tracking-panel">
+      <summary>Advanced settings <ChevronDown size={17} aria-hidden="true" /></summary>
+      {captureAvailable && <>
+        {state && <>
+          <p className="phase-muted">{state.queued} queued on this device</p>
+          <TrackingDiagnostics last={state.lastNotification} sync={captureSync} inboxError={inbox.isError} />
+        </>}
+        <div className="tracking-actions">
+          <button type="button" className="phase-chip" disabled={listenerTest === 'testing'} onClick={() => void testListener()}>Run listener self-test</button>
+        </div>
         {listenerTest && <p className="phase-muted" role="status">{listenerTest === 'testing' ? 'Waiting for Android to deliver the test notification…'
           : listenerTest === 'error' ? 'The Android notification test could not start.' : listenerTestLabels[listenerTest]}</p>}
-      </div>
-      {state && <fieldset className="grid gap-3 mt-3" disabled={busy}>
-        <label className="flex gap-2"><input type="checkbox" checked={state.enabled} onChange={event => update({ enabled: event.target.checked })} /> Enable automatic tracking</label>
-        <label className="flex gap-2"><input type="checkbox" checked={state.incoming} onChange={event => update({ incoming: event.target.checked })} /> Track incoming payments</label>
-        <label className="flex gap-2"><input type="checkbox" checked={state.outgoing} onChange={event => update({ outgoing: event.target.checked })} /> Track outgoing payments</label>
-        <h3>Payment apps</h3>
-        {Object.entries(paymentApps).map(([source, label]) => <div key={source} className="grid gap-2">
-          <label className="flex gap-2"><input type="checkbox" checked={state.sources.includes(source)} onChange={event => update({
-            sources: event.target.checked ? [...state.sources, source] : state.sources.filter(value => value !== source),
-          })} /> {label}</label>
-          {(state.sources.includes(source) || source === hdfcCaptureSource && state.bankSms) && ['', ...new Set([...(suffixes.get(source) ?? []),
-            ...Object.keys(state.accounts).filter(key => key.startsWith(source + '/')).map(key => key.split('/')[1])])].map(suffix => {
-            const key = suffix ? source + '/' + suffix : source;
-            return <label className="grid gap-1 min-w-0" key={key}>
-              <span>{label} {suffix ? 'account ending ' + suffix : 'default account'}</span>
-              <select className="phase-field" value={state.accounts[key] ?? ''} onChange={event => {
-                const mapped = { ...state.accounts };
-                if (event.target.value) mapped[key] = event.target.value;
-                else delete mapped[key];
-                update({ accounts: mapped });
-              }}>
-                <option value="">Choose at review</option>
-                {accounts.map(account => <option value={account.id} key={account.id}>{account.name}</option>)}
-              </select>
-            </label>;
-          })}
-        </div>)}
-        <div className="grid gap-2">
-          <label className="flex gap-2"><input type="checkbox" checked={state.bankSms}
-            disabled={!state.bankSmsApp && !state.bankSms} aria-describedby="bank-sms-details"
-            onChange={event => update({ bankSms: event.target.checked })} /> Bank Transaction SMS Alerts</label>
-          <p className="phase-muted" id="bank-sms-details">Opt in to check alerts from your default Messages app on this device.
-            Only structured HDFC payment details sync to your Inbox. Verify the movement in your bank records before confirming it.
-            Android may hide notification details.</p>
-          <p className="phase-muted">{state.bankSmsApp ? bankSmsApps[state.bankSmsApp] + ' is the default Messages app.'
-            : state.defaultSmsAppDetected ? 'Choose Google Messages or Samsung Messages as the default SMS app in Android settings.'
-              : 'Android could not identify the default SMS app. Check Settings → Apps → Default apps → SMS app.'}</p>
-        </div>
-      </fieldset>}
-      {state && <button type="button" className="phase-chip mt-3" disabled={busy} onClick={() => {
-        if (window.confirm('Clear this device’s queued detections and tracking preferences?')) {
-          void run(() => expenseNative.clearCapture({ owner }), 'Tracking is off and this device’s queue was cleared.');
+        {state && <button type="button" className="phase-chip phase-negative mt-3" disabled={busy} onClick={() => {
+          if (window.confirm('Clear this device’s queued detections and tracking preferences?')) {
+            void run(() => expenseNative.clearCapture({ owner }), 'Tracking is off and this device’s queue was cleared.');
+          }
+        }}>Clear this device’s tracking data</button>}
+      </>}
+      <button type="button" className="phase-chip phase-negative mt-3 block" disabled={busy || !synced.length} onClick={() => {
+        if (window.confirm('Delete all synced detections awaiting review from the Inbox?')) {
+          void run(() => inboxAction(owner, 'clear'), 'Pending synced detections were removed.');
         }
-      }}>Clear this device’s tracking data</button>}
-    </>}
-    <button type="button" className="phase-link mt-3 block" disabled={busy || !synced.data?.length} onClick={() => {
-      if (window.confirm('Delete all synced detections awaiting review from the inbox?')) {
-        void run(() => inboxAction(owner, 'clear'), 'Pending synced detections were removed.');
-      }
-    }}>Delete pending synced detections</button>
-    {notice && <p className="phase-muted" role="status">{notice}</p>}
-  </section>;
+      }}>Delete pending synced detections</button>
+    </details>
+  </div>;
 }

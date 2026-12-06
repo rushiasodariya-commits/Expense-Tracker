@@ -30,7 +30,9 @@ export async function checkPhaseThree({ call, js, until, click, button, root }) 
 
   await call('Page.navigate', { url: root });
   await visible('Expense Tracker');
-  await navigate('/accounts', 'Trips and events');
+  await navigate('/accounts', 'More finance tools');
+  await activity('More finance tools');
+  await visible('Trips and events');
   await navigate('/friends', 'Friends ledger');
   await field('Friend name', 'Demo Alex');
   await submit('Add friend');

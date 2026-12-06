@@ -1,92 +1,73 @@
-import { useState, useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Plus, Trash2, BarChart3, Wallet, Tag, Settings, LogOut, ChevronRight, Database, FileSpreadsheet, Receipt, Sparkles,
-  ArrowLeftRight, CalendarDays, HandCoins, Luggage, Repeat, Users, type LucideIcon,
+  ArrowLeft, ArrowLeftRight, Bell, CalendarDays, ChartNoAxesColumn, ChevronDown, Database, FileSpreadsheet,
+  HandCoins, Inbox, LogOut, Luggage, Palette, Receipt, Repeat, Shield, Sparkles, Tag, Trash2, UserRound, Users, Wallet,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase/client';
 import { useAccounts, useBudgets, useCategories } from '../lib/hooks/queries';
 import { useAccountBalance } from '../lib/hooks/useMetrics';
 import { useUIStore } from '../stores/useUIStore';
-import ConfigurationModal from '../components/ConfigurationModal';
-import ImportModal from '../components/ImportModal';
 import { formatCurrency } from '../lib/utils';
 import { isDemo } from '../lib/owner';
 import { useOwnerPreferences } from '../lib/ownerPreferences';
 import { expenseNative, nativeAndroid } from '../lib/native';
-import AutomaticTracking from '../components/AutomaticTracking';
 import { inboxAvailable } from '../lib/upi/inbox';
+import { useInboxSummary, useTrackingStatus } from '../lib/upi/presentation';
+import { statementImportEnabled } from '../lib/statements/availability';
 import BackupPanel from '../components/BackupPanel';
 import PhaseSettings from '../components/PhaseSettings';
-
-import { CATEGORY_ICONS } from '../lib/constants';
-import { statementImportEnabled } from '../lib/statements/availability';
-import './settings-design.css';
-
-// ─── Section header ───────────────────────────────────────────────────────────
-function SectionHeader({ icon: Icon, title, count, onAdd }: { icon: LucideIcon; title: string; count?: number; onAdd: () => void }) {
-  return (
-    <div className="settings-section-heading">
-      <div className="flex items-center gap-2">
-        <span className="settings-icon"><Icon size={17} aria-hidden="true" /></span>
-        <h2>{title}</h2>
-        {count !== undefined && (
-          <span className="settings-section-summary">({count})</span>
-        )}
-      </div>
-      <button
-        aria-label={`Manage ${title.toLowerCase()}`}
-        onClick={onAdd}
-        className="phase-icon-button"
-      >
-        <Plus size={16} />
-      </button>
-    </div>
-  );
-}
-
+import SettingsRow from '../components/SettingsRow';
+import ConfigurationModal from '../components/ConfigurationModal';
+import ImportModal from '../components/ImportModal';
 import BudgetManager from '../components/core/BudgetManager';
 import AccountManager from '../components/core/AccountManager';
 import CategoryManager from '../components/core/CategoryManager';
 import DangerZone from '../components/core/DangerZone';
 import ReceiptPresetsManager from '../components/core/ReceiptPresetsManager';
-
 import SyncStatusBadge from '../components/core/SyncStatusBadge';
+import './settings-design.css';
 
-const paymentTools = [
-  ['/automation', 'Payment import', Receipt],
+const tools = [
   ['/reconciliation', 'Balance reconciliation', ArrowLeftRight],
-  ['/subscriptions', 'Subscriptions', Repeat],
-  ['/friends', 'Friends', Users],
   ['/trips', 'Trips and events', Luggage],
   ['/savings', 'Savings goals', HandCoins],
   ['/calendar', 'Expense calendar', CalendarDays],
 ] as const;
 
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="settings-section">
+    <h2>{title}</h2>
+    <div className="settings-group">{children}</div>
+  </section>;
+}
+
 function AccountTotal({ id, name, currency, hidden }: { id: string; name: string; currency: string; hidden: boolean }) {
   const { data } = useAccountBalance(id);
-  return <div className="phase-between phase-list-line"><span>{name}{hidden ? ' · Hidden' : ''}</span>
-    <span className="phase-money">{data == null ? '—' : formatCurrency(data, currency)}</span></div>;
+  return <div className="phase-between phase-list-line settings-account-total">
+    <span>{name}{hidden ? ' · Hidden' : ''}</span>
+    <span className="phase-money">{data == null ? '—' : formatCurrency(data, currency)}</span>
+  </div>;
 }
+
+type Manager = 'accounts' | 'budgets' | 'categories' | 'configuration' | 'import' | 'delete' | 'receipts';
 
 export default function Accounts() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { state: locationState } = useLocation();
   const panel = params.get('panel');
-  const [budgetOpen, setBudgetOpen] = useState(false);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [categoryOpen, setCategoryOpen] = useState(false);
-  const [configOpen, setConfigOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [receiptOpen, setReceiptOpen] = useState(false);
-
+  const manager = params.get('manage') ?? (panel === 'accounts' || panel === 'budgets' ? panel : null);
   const { data: budgets } = useBudgets();
   const { data: accounts } = useAccounts();
   const { data: allAccounts } = useAccounts(true);
   const { data: categories } = useCategories();
-  const { currency } = useUIStore();
-  useOwnerPreferences();
+  const currency = useUIStore(state => state.currency);
+  const { theme } = useOwnerPreferences();
+  const { status } = useTrackingStatus();
+  const { inbox, count } = useInboxSummary();
   const [logoutError, setLogoutError] = useState(false);
+  const [userName, setUserName] = useState('');
 
   const handleLogout = async () => {
     try {
@@ -96,7 +77,6 @@ export default function Accounts() {
     } catch { setLogoutError(true); }
   };
 
-  const [userName, setUserName] = useState<string>('');
   useEffect(() => {
     if (isDemo) return;
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -108,182 +88,102 @@ export default function Accounts() {
     });
   }, []);
 
-  return (
-    <div className="app-page settings settings-page pt-safe">
-      {/* Header */}
-      <div className="page-heading">
-        <div>
-          <h1 className="page-title">Accounts &amp; Settings</h1>
-          {userName && (
-            <p className="text-lg font-semibold text-p-primary mt-1">{userName}</p>
-          )}
+  function openManager(name: Manager) {
+    const next = new URLSearchParams(params);
+    next.set('manage', name);
+    setParams(next, { state: { openedManager: true } });
+  }
+
+  function closeManager() {
+    if (locationState?.openedManager) {
+      void navigate(-1);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.delete('manage');
+    if (panel === 'accounts' || panel === 'budgets') next.delete('panel');
+    setParams(next, { replace: true });
+  }
+
+  const title = panel === 'balances' ? 'Accounts' : panel === 'preferences' ? 'Preferences'
+    : panel === 'data' ? 'Data and storage' : 'Accounts & Settings';
+  const subpage = title !== 'Accounts & Settings';
+
+  return <div className="phase-page settings-page settings-hub">
+    <header className="phase-header">
+      {subpage && <Link to="/accounts" className="phase-icon-button" aria-label="Back to Accounts & Settings"><ArrowLeft size={20} aria-hidden="true" /></Link>}
+      <h1>{title}</h1>
+    </header>
+
+    {panel === 'balances' ? <>
+      <section className="phase-card">
+        <h2>Account breakdown</h2>
+        <p className="phase-muted">Hidden accounts are excluded from available balance and included in spending insights.</p>
+        {allAccounts?.map(account => <AccountTotal key={account.id} id={account.id} name={account.name ?? 'Account'} hidden={!!account.is_hidden} currency={currency} />)}
+        {!allAccounts?.length && <p className="phase-muted">No accounts yet.</p>}
+        <Link to="/" className="phase-link">Back to Home</Link>
+      </section>
+      <Group title="Manage"><SettingsRow icon={Wallet} title="Manage accounts" onClick={() => openManager('accounts')} /></Group>
+    </> : panel === 'preferences' ? <>
+      <Group title="Personalization">
+        <SettingsRow icon={Palette} title="Currency and accent" onClick={() => openManager('configuration')} />
+        <SettingsRow icon={Tag} title="Manage categories" onClick={() => openManager('categories')} />
+        <SettingsRow icon={Receipt} title="Receipt presets" onClick={() => openManager('receipts')} />
+      </Group>
+      <PhaseSettings />
+    </> : panel === 'data' ? <>
+      <Group title="Import and sync">
+        {statementImportEnabled && <SettingsRow icon={FileSpreadsheet} to="/statements" title="Statement import" />}
+        <SettingsRow icon={Receipt} to="/automation" title="Payment import" />
+        <SettingsRow icon={FileSpreadsheet} title="Import Data" onClick={() => openManager('import')} />
+        <div className="settings-sync">
+          <span className="settings-icon"><Database size={18} aria-hidden="true" /></span>
+          <strong>Sync status</strong><SyncStatusBadge />
         </div>
-        {!isDemo && <button
-          onClick={() => useUIStore.getState().setHasSeenTutorial(false)}
-          className="phase-chip shrink-0"
-        >
-          <Sparkles size={13} /> App tour
-        </button>}
-      </div>
-
-      <div className="settings-grid">
-        <nav className="p-card settings-card" aria-label="Payment tools">
-          <h2>Payment tools</h2>
-          <div className="settings-tools-grid">
-            {statementImportEnabled && <Link className="settings-tool-link" to="/statements"><FileSpreadsheet size={16} aria-hidden="true" />Statement import</Link>}
-            {paymentTools.map(([to, label, Icon]) => <Link key={to} className="settings-tool-link" to={to}><Icon size={16} aria-hidden="true" />{label}</Link>)}
-          </div>
-        </nav>
-        {inboxAvailable && <AutomaticTracking accounts={accounts ?? []} />}
-        {panel === 'balances' && <section className="p-card settings-card">
-          <h2 className="font-semibold">Account breakdown</h2>
-          <p className="phase-muted">Hidden accounts are excluded from available balance and included in spending insights.</p>
-          {allAccounts?.map(account => <AccountTotal key={account.id} id={account.id} name={account.name ?? 'Account'} hidden={!!account.is_hidden} currency={currency} />)}
-          {!allAccounts?.length && <p className="phase-muted">No accounts yet.</p>}
-          <Link to="/" className="phase-link">Back to Home</Link>
-        </section>}
-
-        {/* Budgets */}
-        <section className="p-card settings-card">
-          <SectionHeader icon={BarChart3} title="Budgets" count={budgets?.length ?? 0} onAdd={() => setBudgetOpen(true)} />
-          {(!budgets || budgets.length === 0) ? (
-            <button onClick={() => setBudgetOpen(true)} className="w-full py-4 rounded-2xl border border-dashed border-p-outline text-sm text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all flex items-center justify-center gap-2">
-              <Plus size={15} /> Create your first budget
-            </button>
-          ) : (
-            <>
-              <ul>{budgets.slice(0, 3).map(b => (
-                <li key={b.id} className="settings-row">
-                  <span className="text-sm font-medium">{b.name}</span>
-                  <div className="flex items-center gap-2">
-                    {b.is_primary === 1 && <span className="settings-recency">Primary</span>}
-                    <span className="mono-num text-p-text-sub">{formatCurrency(b.target_amount_cents ?? 0, currency, true)}</span>
-                  </div>
-                </li>
-              ))}</ul>
-              {(budgets.length ?? 0) > 3 && (
-                <button onClick={() => setBudgetOpen(true)} className="phase-link gap-1">
-                  View all {budgets.length} <ChevronRight size={12} />
-                </button>
-              )}
-            </>
-          )}
-        </section>
-
-        {/* Accounts */}
-        <section className="p-card settings-card">
-          <SectionHeader icon={Wallet} title="Accounts" count={accounts?.length ?? 0} onAdd={() => setAccountOpen(true)} />
-          {(!accounts || accounts.length === 0) ? (
-            <button onClick={() => setAccountOpen(true)} className="w-full py-4 rounded-2xl border border-dashed border-p-outline text-sm text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all flex items-center justify-center gap-2">
-              <Plus size={15} /> Link your first account
-            </button>
-          ) : (
-            <>
-              <ul>{accounts.slice(0, 3).map(a => (
-                <li key={a.id} className="settings-row"><span className="text-sm font-medium">{a.name}</span>
-                  <span className="mono-num text-p-text-sub">{formatCurrency(a.starting_balance_cents ?? 0, currency)}</span>
-                </li>
-              ))}</ul>
-              {(accounts.length ?? 0) > 3 && (
-                <button onClick={() => setAccountOpen(true)} className="phase-link gap-1">
-                  View all {accounts.length} <ChevronRight size={12} />
-                </button>
-              )}
-            </>
-          )}
-        </section>
-
-        {/* Categories */}
-        <section className="p-card settings-card">
-          <SectionHeader icon={Tag} title="Categories" count={categories?.length ?? 0} onAdd={() => setCategoryOpen(true)} />
-          {(!categories || categories.length === 0) ? (
-            <button onClick={() => setCategoryOpen(true)} className="w-full py-4 rounded-2xl border border-dashed border-p-outline text-sm text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all flex items-center justify-center gap-2">
-              <Plus size={15} /> Add your first category
-            </button>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {categories.slice(0, 8).map(c => {
-                const IconEntry = CATEGORY_ICONS.find(i => i.name === c.icon);
-                const IconEl = IconEntry?.Icon;
-                return (
-                  <span key={c.id} className="settings-category">
-                    {IconEl && <IconEl size={14} aria-hidden="true" />}
-                    {c.name}
-                  </span>
-                );
-              })}
-              {(categories.length ?? 0) > 8 && (
-                <button onClick={() => setCategoryOpen(true)} className="phase-chip">
-                  +{(categories.length ?? 0) - 8} more
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* System settings */}
-        <section className="settings-actions settings-card settings-action-list p-card overflow-hidden">
-          <h2>Data and sync</h2>
-          <button onClick={() => setImportOpen(true)} className="w-full flex items-center justify-between p-5 border-b border-p-outline hover:bg-p-surface-high transition-colors group">
-            <div className="flex items-center gap-3">
-              <FileSpreadsheet size={17} className="text-p-text-sub group-hover:text-p-primary transition-colors" />
-              <span className="font-medium text-sm">Import Data</span>
-            </div>
-            <ChevronRight size={15} className="text-p-text-dim" />
-          </button>
-          <button onClick={() => setReceiptOpen(true)} className="w-full flex items-center justify-between p-5 border-b border-p-outline hover:bg-p-surface-high transition-colors group">
-            <div className="flex items-center gap-3">
-              <Receipt size={17} className="text-p-text-sub group-hover:text-p-primary transition-colors" />
-              <span className="font-medium text-sm">Receipt Presets</span>
-            </div>
-            <ChevronRight size={15} className="text-p-text-dim" />
-          </button>
-          <button onClick={() => setConfigOpen(true)} className="w-full flex items-center justify-between p-5 border-b border-p-outline hover:bg-p-surface-high transition-colors group">
-            <div className="flex items-center gap-3">
-              <Settings size={17} className="text-p-text-sub group-hover:text-p-primary transition-colors" />
-              <span className="font-medium text-sm">Configuration</span>
-            </div>
-            <ChevronRight size={15} className="text-p-text-dim" />
-          </button>
-          <div className="flex items-center justify-between p-5">
-            <div className="flex items-center gap-3">
-              <Database size={17} className="text-p-text-sub" />
-              <span className="font-medium text-sm">Sync Status</span>
-            </div>
-            <SyncStatusBadge />
-          </div>
-          <button onClick={() => setDeleteOpen(true)} className="w-full flex items-center justify-between p-5 border-t border-p-outline hover:bg-p-rose-dim transition-colors group">
-            <div className="flex items-center gap-3">
-              <Trash2 size={17} className="text-p-rose" />
-              <span className="font-medium text-sm text-p-rose">Delete Data</span>
-            </div>
-            <ChevronRight size={15} className="text-p-rose/50" />
-          </button>
-        </section>
-
-        {/* Sign out */}
-        {!isDemo && <button
-          onClick={handleLogout}
-          className="signout w-full flex items-center justify-center gap-2 py-4 rounded-full border border-p-rose/20 bg-p-rose-dim text-p-rose font-medium text-sm hover:brightness-110 active:scale-[0.98] transition-all"
-        >
-          <LogOut size={17} />
-          Sign Out
-        </button>}
+      </Group>
+      <BackupPanel />
+      <details className="phase-card settings-disclosure">
+        <summary>Advanced data settings <ChevronDown size={17} aria-hidden="true" /></summary>
+        <SettingsRow icon={Trash2} title="Delete Data" danger onClick={() => openManager('delete')} />
+      </details>
+    </> : <div className="settings-grid">
+      <Group title="Finances">
+        <SettingsRow icon={Wallet} title="Accounts" summary={accounts && accounts.length + ' configured'} onClick={() => openManager('accounts')} />
+        <SettingsRow icon={ChartNoAxesColumn} title="Budgets" summary={budgets && budgets.length + ' configured'} onClick={() => openManager('budgets')} />
+        <SettingsRow icon={Tag} title="Categories" summary={categories && categories.length + ' categories'} onClick={() => openManager('categories')} />
+        <SettingsRow icon={Users} title="Friends and balances" to="/friends?side=receivable" />
+        <details className="settings-disclosure settings-more">
+          <summary>More finance tools <ChevronDown size={17} aria-hidden="true" /></summary>
+          {tools.map(([to, title, icon]) => <SettingsRow key={to} to={to} title={title} icon={icon} />)}
+        </details>
+      </Group>
+      <Group title="Automation">
+        {inboxAvailable && <>
+          <SettingsRow icon={Bell} title="Automatic Tracking" summary={status.label} to="/accounts/tracking" />
+          <SettingsRow icon={Inbox} title="Transaction Inbox" to="/inbox"
+            summary={inbox.isError ? 'Open Inbox to retry sync' : inbox.isPending ? undefined : count + ' pending'} />
+        </>}
+        <SettingsRow icon={Repeat} title="Subscriptions" to="/subscriptions" />
+      </Group>
+      <Group title="Preferences and data">
+        <SettingsRow icon={Palette} title="Preferences" summary={(theme === 'system' ? 'System' : theme === 'dark' ? 'Dark' : 'Light') + ' theme · Home and privacy'} to="/accounts?panel=preferences" />
+        <SettingsRow icon={Shield} title="Data and storage" summary="Import, backup and sync" to="/accounts?panel=data" />
+      </Group>
+      {!isDemo && <Group title="Profile">
+        {userName && <div className="settings-sync"><span className="settings-icon"><UserRound size={18} aria-hidden="true" /></span>
+          <span className="settings-link-copy"><strong>{userName}</strong><small>Google account</small></span></div>}
+        <SettingsRow icon={Sparkles} title="App tour" onClick={() => useUIStore.getState().setHasSeenTutorial(false)} />
+        <SettingsRow icon={LogOut} title="Sign Out" onClick={() => void handleLogout()} />
         {logoutError && <p role="alert" className="phase-negative">Could not sign out. Try again.</p>}
-      </div>
+      </Group>}
+    </div>}
 
-      <div className="settings-grid mt-4">
-        <div className="grid gap-3"><PhaseSettings /></div>
-        <div><BackupPanel /><Link className="phase-link" to="/friends?side=receivable">Friends balances</Link></div>
-      </div>
-
-      <BudgetManager open={budgetOpen || panel === 'budgets'} onClose={() => { setBudgetOpen(false); if (panel === 'budgets') setParams({}, { replace: true }); }} />
-      <AccountManager open={accountOpen || panel === 'accounts'} onClose={() => { setAccountOpen(false); if (panel === 'accounts') setParams({}, { replace: true }); }} />
-      <CategoryManager open={categoryOpen} onClose={() => setCategoryOpen(false)} />
-      {configOpen && <ConfigurationModal open onOpenChange={setConfigOpen} />}
-      <ImportModal open={importOpen} onClose={() => setImportOpen(false)} />
-      {deleteOpen && <DangerZone open onClose={() => setDeleteOpen(false)} />}
-      <ReceiptPresetsManager open={receiptOpen} onClose={() => setReceiptOpen(false)} />
-    </div>
-  );
+    <BudgetManager open={manager === 'budgets'} onClose={closeManager} />
+    <AccountManager open={manager === 'accounts'} onClose={closeManager} />
+    <CategoryManager open={manager === 'categories'} onClose={closeManager} />
+    {manager === 'configuration' && <ConfigurationModal open onOpenChange={open => { if (!open) closeManager(); }} />}
+    <ImportModal open={manager === 'import'} onClose={closeManager} />
+    {manager === 'delete' && <DangerZone open onClose={closeManager} />}
+    <ReceiptPresetsManager open={manager === 'receipts'} onClose={closeManager} />
+  </div>;
 }

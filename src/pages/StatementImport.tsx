@@ -27,7 +27,7 @@ import { isRefundablePosting, refreshLedger, type Posting } from '../lib/transac
 import { useUIStore } from '../stores/useUIStore';
 import './statement-import.css';
 
-const tabs = [['import', 'Import'], ['inbox', 'Inbox'], ['history', 'Import history'], ['rules', 'Merchant rules']] as const;
+const tabs = [['import', 'Import'], ['inbox', 'Statement inbox'], ['history', 'Import history'], ['rules', 'Merchant rules']] as const;
 const filters = [['all', 'All rows'], ['unresolved', 'Unresolved'], ['categorized', 'Reviewed'], ['possible', 'Possible duplicates'], ['exact', 'Exact duplicates']] as const;
 const defaultDecision: ReviewDecision = { classification: 'unresolved' };
 const pageSize = 24;
@@ -492,7 +492,7 @@ export default function StatementImport() {
       setDecisions({});
       // The commit is complete even if reloading the local query fails.
       refresh();
-      setMessage({ text: `Imported ${saved.imported} ${saved.imported === 1 ? 'transaction' : 'transactions'}.${saved.skipped ? ` ${saved.skipped} skipped.` : ''} ${retained ? 'Review unresolved entries in Inbox.' : 'Merchant examples could not be saved on this device.'}` });
+      setMessage({ text: `Imported ${saved.imported} ${saved.imported === 1 ? 'transaction' : 'transactions'}.${saved.skipped ? ` ${saved.skipped} skipped.` : ''} ${retained ? 'Review unresolved entries in the statement inbox.' : 'Merchant examples could not be saved on this device.'}` });
       changeView('inbox');
     }, 'The import could not be saved. Refresh the ledger and check selected reimbursements or duplicate payments before retrying.');
   }
@@ -603,7 +603,7 @@ export default function StatementImport() {
       </section>}
       {((tab === 'import' && reviewing) || tab === 'inbox') && <section className="phase-card statement-review">
         <div className="phase-between">
-          <h2 ref={reviewHeading} tabIndex={-1}>{tab === 'inbox' ? 'Transaction inbox' : 'Review transactions'}</h2>
+          <h2 ref={reviewHeading} tabIndex={-1}>{tab === 'inbox' ? 'Statement inbox' : 'Review transactions'}</h2>
           {tab === 'import' && <button className="phase-link" type="button" disabled={busy} onClick={() => {
             setReviewing(false); setSearch(''); setMerchant(''); setFilter('all'); setPage(0);
           }}>Edit mapping</button>}
@@ -618,7 +618,7 @@ export default function StatementImport() {
           : tab === 'import' && !matches ? <p role={duplicatesFailed || duplicateQuery.isError ? 'alert' : 'status'} className={duplicatesFailed || duplicateQuery.isError ? 'phase-negative' : 'phase-muted'}>
             {duplicatesFailed || duplicateQuery.isError ? 'Duplicate checks could not be completed. Go back to the mapping and retry.' : 'Checking for matching transactions…'}</p>
           : tab === 'inbox' && !items.length ? <div className="statement-attention">
-            <p>Your transaction inbox is clear.</p><button className="phase-link" type="button" onClick={() => changeView('import')}>Import a statement</button>
+            <p>Your statement inbox is clear.</p><button className="phase-link" type="button" onClick={() => changeView('import')}>Import a statement</button>
           </div> : <>
             <p className="phase-muted">{tab === 'inbox' ? 'Unresolved entries count toward your account balance. Their amounts stay out of spending and income until reviewed.' :
               'Confirm suggested categories or keep uncertain entries unresolved. Exact matches are excluded and possible matches need your confirmation.'}</p>
@@ -713,12 +713,12 @@ export default function StatementImport() {
             ['Savings and investments in', summary.savingsInvestmentIn], ['Savings and investments out', summary.savingsInvestmentOut],
           ] as [string, number][]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{statementAmount(value, reviewCurrency)}</dd></div>)}
         </dl>
-        {included.some(item => item.decision.classification === 'unresolved') && <p className="statement-attention">{included.filter(item => item.decision.classification === 'unresolved').length} unresolved entries will be available in Inbox.</p>}
+        {included.some(item => item.decision.classification === 'unresolved') && <p className="statement-attention">{included.filter(item => item.decision.classification === 'unresolved').length} unresolved entries will be available in the statement inbox.</p>}
         {invalidLink && <p className="phase-negative" role="alert">Select an eligible expense with enough unallocated value for each refund, reimbursement or reversal.</p>}
         {invalidLink && <button className="phase-chip" type="button" disabled={busy} onClick={() => setDecisions(current => ({
           ...current, ...Object.fromEntries(included.filter(item => invalid.has(item.id)).map(item => [item.id,
             { ...item.decision, classification: 'unresolved', categoryId: undefined, link: undefined }])),
-        }))}>Leave incomplete credits for Inbox</button>}
+        }))}>Leave incomplete credits for the statement inbox</button>}
         <button type="button" className="phase-save" disabled={busy || ledger.isError || !included.length || invalidLink} onClick={commit}>
           {busy ? 'Saving import…' : `Import ${included.length} ${included.length === 1 ? 'transaction' : 'transactions'}`}
         </button>

@@ -12,31 +12,7 @@ import { ledgerTimezone, readNote } from '../lib/ledger';
 import { Link } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, ArrowLeftRight, ReceiptText } from 'lucide-react';
 import { getCategoryIcon } from '../lib/constants';
-
-const RANGES: { label: string; value: DateRange }[] = [
-  { label: '7D', value: '7d' },
-  { label: 'This Month', value: 'month' },
-  { label: '3M', value: '3m' },
-  { label: '6M', value: '6m' },
-  { label: 'All', value: 'all' },
-];
-
-function RangePicker({ value, onChange }: { value: DateRange; onChange: (r: DateRange) => void }) {
-  return (
-    <div className="ledger-view-switch" role="group" aria-label="Date range">
-      {RANGES.map(r => (
-        <button
-          key={r.value}
-          aria-pressed={value === r.value}
-          onClick={() => onChange(r.value)}
-          className="phase-chip"
-        >
-          {r.label}
-        </button>
-      ))}
-    </div>
-  );
-}
+import DateRangePicker from '../components/DateRangePicker';
 
 type AnalyticTransaction = NonNullable<ReturnType<typeof useTransactions>['data']>[number];
 
@@ -50,11 +26,11 @@ function TransactionRow({ tx, currency }: { tx: AnalyticTransaction; currency: s
   const isTransfer = tx.type === 'transfer_out' || tx.type === 'transfer_in';
   const className = 'w-full text-left flex items-center justify-between py-3 border-b border-p-outline last:border-0 hover:bg-p-surface-high cursor-pointer transition-colors px-2 -mx-2 rounded-xl';
   const contents = <>
-      <div className="flex items-center gap-3">
+      <div className="insights-transaction-copy flex items-center gap-3">
         <div className={tx.type === 'expense' ? 'p-expense-icon' : isTransfer ? 'p-transfer-icon' : 'p-income-icon'}>
           {isTransfer ? <ArrowLeftRight size={16} /> : Icon ? createElement(Icon, { size: 16 }) : tx.type === 'expense' ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}
         </div>
-        <div>
+        <div className="min-w-0 break-words">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-sm leading-tight line-clamp-1">
               {cleanTransactionNote(tx.note) || (tx.type === 'expense' ? 'Expense' : isTransfer ? 'Transfer' : 'Income')}
@@ -117,7 +93,7 @@ export default function AnalyticsDetail() {
   });
 
   return (
-    <div className="app-page analytics pt-safe">
+    <div className="analytics-detail">
       <div className="ledger-view-switch mb-4" role="group" aria-label="Detailed insights views">
         <button
           onClick={() => setTab('charts')}
@@ -133,14 +109,14 @@ export default function AnalyticsDetail() {
         </button>
       </div>
 
-      <div className="chart-controls mb-4">
-        <RangePicker value={range} onChange={handleRangeChange} />
+      <div className="chart-controls insights-date-controls">
+        <DateRangePicker value={range} onChange={handleRangeChange} />
         {range !== 'all' && (
-          <div className="flex items-center justify-between bg-p-surface rounded-2xl p-2 border border-p-outline">
+          <div className="insights-period">
             <button
               type="button" aria-label="Previous period"
               onClick={() => setOffset(o => o + 1)}
-              className="p-2 rounded-xl text-p-text-sub hover:text-p-text hover:bg-p-surface-high transition-colors"
+              className="phase-icon-button"
             >
               <ChevronLeft size={20} aria-hidden="true" />
             </button>
@@ -151,7 +127,7 @@ export default function AnalyticsDetail() {
               type="button" aria-label="Next period"
               onClick={() => setOffset(o => Math.max(0, o - 1))}
               disabled={offset === 0}
-              className={`p-2 rounded-xl transition-colors ${offset === 0 ? 'text-p-outline cursor-not-allowed' : 'text-p-text-sub hover:text-p-text hover:bg-p-surface-high'}`}
+              className="phase-icon-button"
             >
               <ChevronRight size={20} aria-hidden="true" />
             </button>

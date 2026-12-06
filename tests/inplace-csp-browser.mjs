@@ -12,6 +12,7 @@ const upgradeTest = process.argv.includes('--upgrade');
 const applyUpdate = process.argv.includes('--apply-update');
 const mockInbox = [];
 const inboxConfirmations = [];
+const reviewedInbox = [];
 const root = new URL(process.env.EXPENSE_CSP_BUILD ?? '../.inplace-app/', import.meta.url);
 const previousRoot = process.env.EXPENSE_CSP_PREVIOUS && new URL(process.env.EXPENSE_CSP_PREVIOUS, import.meta.url);
 if (upgradeTest) assert.ok(previousRoot, 'Set EXPENSE_CSP_PREVIOUS to the unpacked previous deployment');
@@ -151,15 +152,30 @@ try {
       if (url.pathname === '/rest/v1/upi_payments') {
         assert.equal(request.headers().authorization, 'Bearer ' + token);
         assert.equal(url.searchParams.get('user_id'), 'eq.' + owner);
-        return route.fulfill({ headers: cors, json: url.searchParams.get('review_status') === 'eq.confirmed' ? [] : mockInbox });
+        const status = url.searchParams.get('review_status');
+        const records = status?.startsWith('eq.') ? reviewedInbox.filter(payment => 'eq.' + payment.review_status === status) : mockInbox;
+        return route.fulfill({ headers: cors, json: records });
       }
       if (url.pathname === '/rest/v1/rpc/confirm_upi_payments') {
         assert.equal(request.headers().authorization, 'Bearer ' + token);
         const { expected_owner, requests: payments } = request.postDataJSON();
         assert.equal(expected_owner, owner);
         inboxConfirmations.push(...payments);
-        mockInbox.splice(0);
+        for (const plan of payments) {
+          const index = mockInbox.findIndex(payment => payment.id === plan.payment_id);
+          assert.ok(index >= 0);
+          reviewedInbox.push({ ...mockInbox.splice(index, 1)[0], review_status: 'confirmed', account_id: plan.account_id, classification: plan.classification });
+        }
         return route.fulfill({ headers: cors, json: payments.map(payment => ({ id: payment.payment_id, status: 'confirmed' })) });
+      }
+      if (url.pathname === '/rest/v1/rpc/review_upi_payment') {
+        const { action, expected_owner, expected_version, payment_id } = request.postDataJSON();
+        assert.equal(expected_owner, owner);
+        assert.equal(action, 'dismiss');
+        const index = mockInbox.findIndex(payment => payment.id === payment_id && payment.version === expected_version);
+        assert.ok(index >= 0);
+        reviewedInbox.push({ ...mockInbox.splice(index, 1)[0], review_status: 'dismissed', party: null, account_suffix: null });
+        return route.fulfill({ headers: cors, json: true });
       }
       if (url.pathname === '/auth/v1/user') return route.fulfill({ headers: cors, json: session.user });
     }
@@ -204,6 +220,21 @@ async function openPage(context) {
   return page;
 }
 
+async function openSyncedAccounts(page) {
+  const accounts = page.getByRole('heading', { name: 'Accounts & Settings', exact: true });
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await accounts.waitFor();
+  const storage = page.getByRole('link', { name: /^Data and storage/ });
+  if (await storage.count()) {
+    await storage.click();
+    await page.getByText('Synced', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Back to Accounts & Settings' }).click();
+    await accounts.waitFor();
+  } else {
+    await page.getByText('Synced', { exact: true }).waitFor();
+  }
+}
+
 async function checkUpgrade(page, context) {
   const jsEntry = html => html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
   const release = html => html.match(/name="expense-tracker-release" content="([0-9a-f]{40})"/)?.[1];
@@ -223,8 +254,7 @@ async function checkUpgrade(page, context) {
     console.error('Synthetic sign-in state', { requests, errors, onAppOrigin: location.origin === origin, hasCallback: location.searchParams.has('code') });
     throw error;
   }
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
-  await page.getByText('Synced', { exact: true }).waitFor();
+  await openSyncedAccounts(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
   if (nextRelease) {
     const marker = await context.newPage();
@@ -237,7 +267,7 @@ async function checkUpgrade(page, context) {
 
   // Simulate a ledger backend outage while the package host stays reachable.
   offline = true;
-  await page.getByRole('button', { name: 'Link your first account' }).click();
+  await page.getByRole('button', { name: /^(Accounts\b|Link your first account$)/ }).click();
   const manager = page.getByRole('dialog', { name: 'Accounts' });
   await manager.getByPlaceholder(/Account name/).fill(accountName);
   await manager.getByRole('button', { name: 'Add Account' }).click();
@@ -313,7 +343,10 @@ async function checkUpgrade(page, context) {
     await upgraded.getByText('2 valid transactions found.').waitFor();
   }
   await upgraded.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
-  await upgraded.locator('span').getByText(accountName, { exact: true }).first().waitFor();
+  await upgraded.getByRole('button', { name: /^(Accounts\b|Manage accounts$)/ }).click();
+  await upgraded.getByRole('dialog').getByText(accountName, { exact: true }).first().waitFor();
+  await upgraded.keyboard.press('Escape');
+  await upgraded.getByRole('dialog').waitFor({ state: 'hidden' });
   const upload = upgraded.waitForResponse(result => result.url() === supabase + '/rest/v1/rpc/apply_expense_changes');
   offline = false;
   hostUnavailable = false;
@@ -351,7 +384,10 @@ async function checkUpgrade(page, context) {
     await upgraded.getByRole('button', { name: 'Reload app' }).click();
     assert.ok((await reload).fromServiceWorker());
     await upgraded.locator(`meta[name="expense-tracker-release"][content="${release(oldHtml)}"]`).waitFor({ state: 'attached' });
-    await upgraded.locator('span').getByText(accountName, { exact: true }).first().waitFor();
+    await upgraded.getByRole('button', { name: /^(Accounts\b|Manage accounts$)/ }).click();
+    await upgraded.getByRole('dialog').getByText(accountName, { exact: true }).first().waitFor();
+    await upgraded.keyboard.press('Escape');
+    await upgraded.getByRole('dialog').waitFor({ state: 'hidden' });
     assert.equal(await upgraded.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
     const accountWrites = captured.flat().filter(change =>
       change.table === 'accounts' && change.data.name === accountName && change.data.user_id === owner);
@@ -387,7 +423,8 @@ async function checkUpi(page, databaseChunk) {
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' }).click();
   const card = page.locator('.phase-home').getByRole('link', { name: /Transaction Inbox/ });
   await card.waitFor();
-  assert.match(await card.innerText(), /1 payment needs attention/);
+  await card.getByText('1', { exact: true }).waitFor();
+  assert.match(await card.getAttribute('aria-label'), /1 payment needs attention/);
   assert.match(await page.locator('#total-balance').innerText(), /••/);
   await card.click();
   await page.getByRole('heading', { name: 'Transaction Inbox' }).waitFor();
@@ -417,8 +454,47 @@ async function checkUpi(page, databaseChunk) {
   assert.deepEqual(JSON.parse(plan.shared_payload).shares.map(share => share.amount), [35000, 25000, 40000, 20000]);
   assert.deepEqual(await page.evaluate(() => window.cspViolations), []);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
-  await page.getByText(accountName, { exact: true }).first().waitFor();
-  console.log('UPI Inbox review rendered with the existing theme and sent the exact ₹1,200 split under the authenticated owner.');
+  await page.getByRole('link', { name: /^Automatic Tracking/ }).click();
+  await page.getByRole('heading', { name: 'Automatic Tracking' }).waitFor();
+  await page.getByText('Tracking unavailable on this device', { exact: true }).waitFor();
+  const suggestions = page.getByRole('switch', { name: 'Smart suggestions' });
+  await suggestions.uncheck();
+  await page.reload();
+  await suggestions.waitFor();
+  assert.equal(await suggestions.isChecked(), false);
+  await suggestions.check();
+  await page.getByRole('link', { name: /^Transaction Inbox/ }).click();
+  await page.getByRole('button', { name: 'Confirmed', exact: true }).click();
+  await page.getByText('Synthetic Group Meal', { exact: true }).waitFor();
+  mockInbox.push({ ...reviewedInbox[0], id: '00000000-0000-4000-8000-000000000099', direction: 'incoming',
+    review_status: 'unreviewed', party: 'Synthetic Incoming Transfer', amount_cents: 12000, debit_observed: false, account_id: null, classification: null });
+  mockInbox.push({ ...mockInbox[0], id: '00000000-0000-4000-8000-000000000098',
+    party: 'Synthetic Ignored Payment', amount_cents: 10000, confidence: 40 });
+  await page.reload();
+  const incoming = page.getByRole('article').filter({ hasText: 'Synthetic Incoming Transfer' });
+  await incoming.getByText('+₹120.00', { exact: true }).waitFor();
+  await incoming.getByRole('button', { name: 'Review' }).click();
+  const creditReview = page.getByRole('dialog');
+  await creditReview.getByLabel('Account', { exact: true }).selectOption(account);
+  await creditReview.getByLabel('Classification').selectOption('income');
+  await creditReview.getByRole('button', { name: 'Confirm payment' }).click();
+  await creditReview.waitFor({ state: 'hidden' });
+  assert.equal(inboxConfirmations[1].classification, 'income');
+  assert.equal(inboxConfirmations[1].account_id, account);
+
+  await page.getByRole('article').filter({ hasText: 'Synthetic Ignored Payment' }).getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ignore' }).click();
+  await page.getByRole('heading', { name: 'No pending transactions' }).waitFor();
+  await page.getByRole('button', { name: 'Ignored', exact: true }).click();
+  await page.getByRole('article').getByText('+₹100.00', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' }).click();
+  const shortcut = page.getByRole('link', { name: 'Transaction Inbox', exact: true });
+  await shortcut.waitFor();
+  assert.equal(await shortcut.count(), 1);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await page.getByRole('heading', { name: 'Accounts & Settings' }).waitFor();
+  console.log('Verified Inbox navigation, saved suggestions, outgoing split, incoming confirmation, and ignored payment history.');
 }
 
 async function waitForWorker(versions, expected, matches = () => true) {
@@ -485,10 +561,9 @@ async function checkExistingApp(page, context) {
   await signIn.click();
   await page.getByRole('button', { name: 'Skip', exact: true }).click();
   const navigation = page.getByRole('navigation', { name: 'Main navigation' });
-  await navigation.getByRole('link', { name: 'Accounts' }).click();
+  await openSyncedAccounts(page);
   await page.getByRole('button', { name: 'Sign Out' }).waitFor();
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
-  await page.getByText('Synced', { exact: true }).waitFor();
   assert.ok(requests.oauth === 1 && requests.exchange === 1 && requests.gate && requests.stream);
   await page.goto(origin + '/#/statements');
   await page.locator('.phase-home').waitFor();
@@ -506,7 +581,7 @@ async function checkExistingApp(page, context) {
   offline = true;
   await context.setOffline(true);
   await navigation.getByRole('link', { name: 'Accounts' }).click();
-  await page.getByRole('button', { name: 'Link your first account' }).click();
+  await page.getByRole('button', { name: /^(Accounts\b|Link your first account$)/ }).click();
   const manager = page.getByRole('dialog', { name: 'Accounts' });
   await manager.getByPlaceholder(/Account name/).fill(accountName);
   await manager.getByRole('button', { name: 'Add Account' }).click();
@@ -518,7 +593,10 @@ async function checkExistingApp(page, context) {
   assert.equal(response.headers()['content-security-policy'], policy);
   await navigation.getByRole('link', { name: 'Accounts' }).click();
   await page.getByRole('button', { name: 'Sign Out' }).waitFor();
-  await page.locator('span').getByText(accountName, { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: /^(Accounts\b|Manage accounts$)/ }).click();
+  await page.getByRole('dialog').getByText(accountName, { exact: true }).first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('iframe[title="Powered by Netlify"][data-nl-ready]').count(), 0);
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   const upload = page.waitForResponse(response => response.url() === supabase + '/rest/v1/rpc/apply_expense_changes');

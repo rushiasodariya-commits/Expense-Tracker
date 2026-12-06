@@ -39,7 +39,7 @@ export async function checkStatementSync({ page, context, origin, accountName, o
   await page.getByText(/Transaction review saved|Saved transaction review/).first().waitFor();
   assert.equal(captured.length, 0);
   await page.reload();
-  await page.getByText('Your transaction inbox is clear.').waitFor();
+  await page.getByText('Your statement inbox is clear.').waitFor();
   setOffline(false);
   await context.setOffline(false);
   for (let i = 0; i < 100 && captured.flat().filter(change => change.table === 'transactions').length < 2; i++) {
