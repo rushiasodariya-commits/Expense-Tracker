@@ -159,7 +159,7 @@ export default function Automation() {
 
   return <div className="phase-page">
     <header className="phase-between"><h1>Payment import</h1><Link to="/accounts" className="phase-link">Accounts</Link></header>
-    {statementImportEnabled && <Link to="/statements" className="phase-card"><h2>Statement import</h2><p className="phase-muted">Import a bank statement or review the transaction inbox.</p></Link>}
+    {statementImportEnabled && <Link to="/statements" className="phase-card"><h2>Statement import</h2><p className="phase-muted">Import a bank statement or review unresolved statement entries.</p></Link>}
     {masked ? <p className="phase-card">Show amounts to review and import payments.</p> : <>
       <section className="phase-card">
         <label>Bank or UPI message<textarea className="phase-field mt-2" value={message} maxLength={12000} rows={4} onChange={e => setMessage(e.target.value)} /></label>

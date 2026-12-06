@@ -207,7 +207,7 @@ try {
     await until("!document.body.innerText.includes('QA friend')");
     console.log('Friend-paid share and repayment passed.');
   }
-  await js("document.querySelector('a[href=\"#/accounts\"]').click()");
+  await js("location.hash='/accounts?panel=data'");
   await until("document.body.innerText.includes('Backup and restore')");
   if (process.env.EXPENSE_TEST_PORT) {
     const downloads = resolve('.phase1-qa', 'downloads-' + Date.now());
@@ -239,6 +239,8 @@ try {
     await until("document.body.innerText.includes('Restore merged successfully')");
     console.log('Production encrypted export and restore preview/merge passed.');
   }
+  await js("location.hash='/accounts?panel=preferences'");
+  await until("Boolean([...document.querySelectorAll('label')].find(l => l.textContent.startsWith('Theme')))");
   await js("(() => { const input = [...document.querySelectorAll('label')].find(l=>l.textContent.startsWith('Theme')).querySelector('select'); input.value='light'; input.dispatchEvent(new Event('change',{bubbles:true})); })()");
   await until("document.documentElement.dataset.theme === 'light'");
   await js("document.querySelector('a[href=\"#/\"]').click()");

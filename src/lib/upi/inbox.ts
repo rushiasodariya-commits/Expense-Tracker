@@ -101,10 +101,10 @@ export async function inboxAction(owner: string, action: 'dismiss' | 'later' | '
   if (error) throw new Error('The inbox could not save this change. Refresh and try again.');
 }
 
-export async function confirmedPayments(owner: string) {
+export async function reviewedPayments(owner: string, status: 'confirmed' | 'dismissed' = 'confirmed') {
   const auth = await inboxSession(owner);
   const { data, error } = await supabase.from('upi_payments').select('*').eq('user_id', owner)
-    .eq('review_status', 'confirmed').order('reviewed_at', { ascending: false }).limit(250)
+    .eq('review_status', status).order('reviewed_at', { ascending: false }).order('id').limit(250)
     .setHeader('Authorization', auth.Authorization);
   if (error) throw new Error('Confirmed payments are unavailable.');
   return data as InboxPayment[];

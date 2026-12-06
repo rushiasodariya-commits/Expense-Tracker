@@ -73,7 +73,10 @@ export default function BackupPanel() {
 
   return <section className="phase-card">
     <h2 className="font-semibold">Backup and restore</h2>
-    <p className="phase-muted">JSON includes planning records and local receipt files. The CSV lists ledger postings with separate personal spending, earned income, and cash columns.</p>
+    <details className="settings-disclosure">
+      <summary>What each export contains</summary>
+      <p className="phase-muted">JSON includes planning records and local receipt files. The CSV lists ledger postings with separate personal spending, earned income, and cash columns.</p>
+    </details>
     <label className="block mt-3">Backup password<input className="phase-field mt-1" type="password" autoComplete="off" value={password} onChange={event => setPassword(event.target.value)}
       placeholder="At least 12 characters for export" /></label>
     <div className="phase-actions">

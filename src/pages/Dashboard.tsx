@@ -16,8 +16,8 @@ import type { LogicalPosting } from '../lib/transactions';
 import { useQuery } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
 import { statementImportEnabled } from '../lib/statements/availability';
-import { useInbox, useQueuedPayments } from '../lib/upi/inbox';
-import { needsAttention } from '../lib/upi/model';
+import { inboxAvailable } from '../lib/upi/inbox';
+import { useInboxSummary } from '../lib/upi/presentation';
 
 const FinancialInsights = lazy(() => import('../components/FinancialInsights'));
 const SavingsWidget = lazy(() => import('../components/SavingsWidget'));
@@ -58,10 +58,7 @@ export default function Dashboard() {
   const balance = useTotalLiquid();
   const month = useMonthlyCashflow();
   const friends = useFriends();
-  const inbox = useInbox();
-  const queued = useQueuedPayments();
-  const inboxCount = (inbox.data?.filter(payment => needsAttention(payment)).length ?? 0) +
-    (queued.data?.filter(payment => payment.status !== 'failed' && payment.status !== 'cancelled').length ?? 0);
+  const { attention: inboxCount } = useInboxSummary();
   const preferences = useOwnerPreferences();
   const widgets = homeWidgets(preferences);
   const owner = useOwnerStore(state => state.owner);
@@ -89,7 +86,14 @@ export default function Dashboard() {
           </div>
           <h1>Expense Tracker</h1>
         </div>
-        <Link className="phase-icon-button" to="/accounts" aria-label="Settings"><Settings size={21} aria-hidden="true" /></Link>
+        <div className="dashboard-header-actions">
+          {inboxAvailable && <Link className="phase-icon-button dashboard-inbox" to="/inbox"
+            aria-label={inboxCount ? `Transaction Inbox, ${inboxCount} ${inboxCount === 1 ? 'payment needs' : 'payments need'} attention` : 'Transaction Inbox'}>
+            <Inbox size={21} aria-hidden="true" />
+            {inboxCount > 0 && <span aria-hidden="true" className="dashboard-inbox-badge">{inboxCount > 99 ? '99+' : inboxCount}</span>}
+          </Link>}
+          <Link className="phase-icon-button" to="/accounts" aria-label="Settings"><Settings size={21} aria-hidden="true" /></Link>
+        </div>
       </header>
       <div className="phase-dashboard-grid">
         <div className="home-ledger">
@@ -110,13 +114,6 @@ export default function Dashboard() {
             </div>
             {(balance.isError || month.isError) && <p className="phase-muted">Could not load totals</p>}
           </div>
-          {inboxCount > 0 && <Link to="/inbox" className="phase-card phase-between">
-            <div>
-              <h2>Transaction Inbox</h2>
-              <p className="phase-muted">{inboxCount} {inboxCount === 1 ? 'payment needs' : 'payments need'} attention</p>
-            </div>
-            <Inbox size={20} aria-hidden="true" />
-          </Link>}
           <BudgetCard id={primary?.id ?? null} title={now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, month: 'long' }) + ' budget'} />
           <section className="phase-two phase-friend-cards" aria-label="Friends balances">
             {[true, false].map(receivable => {
@@ -135,10 +132,10 @@ export default function Dashboard() {
           <section className="phase-section phase-quick-section">
             <h2>Quick expense</h2>
             {quickCategories.length ? <div className="phase-four">{quickCategories.map(category =>
-              <button key={category.id} type="button" className="phase-tile" onClick={() => openQuickEntry({ categoryId: category.id })}>
+              <button key={category.id} type="button" className="phase-tile" title={category.name ?? undefined} onClick={() => openQuickEntry({ categoryId: category.id })}>
                 <CategoryIcon name={category.name} icon={category.icon} id={category.id} /><span>{category.name}</span>
               </button>)}</div>
-              : <p className="phase-muted">{categories.isPending ? 'Loading categories…' : <Link className="phase-link" to="/accounts">Manage categories in Accounts</Link>}</p>}
+              : <p className="phase-muted">{categories.isPending ? 'Loading categories…' : <Link className="phase-link" to="/accounts?manage=categories">Manage categories</Link>}</p>}
             {!!preferences.favorites.length && <div className="phase-favorite-row">{preferences.favorites.slice(0, 4).map(favorite =>
               <button key={favorite.id} className="phase-chip" type="button" onClick={() => openQuickEntry({ ...favorite, id: crypto.randomUUID() })}>{favorite.label}</button>)}</div>}
           </section>

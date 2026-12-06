@@ -113,7 +113,7 @@ export async function checkStatementImport({ call, js, until, click, button, roo
   await ready('Import 5 transactions');
   await click('Import 5 transactions');
   await visible('Imported 5 transactions.');
-  await visible('Inbox (2)');
+  await visible('Statement inbox (2)');
 
   await click('Import');
   await preview(statement, 5);
@@ -129,7 +129,7 @@ export async function checkStatementImport({ call, js, until, click, button, roo
   await visible('Prepared 2 expense reviews.');
   await click('Confirm staged expense reviews');
   await visible('Saved 2 expense reviews.');
-  await visible('Your transaction inbox is clear.');
+  await visible('Your statement inbox is clear.');
 
   await click('Import');
   await preview(await readFile(new URL('./fixtures/synthetic-review-refinement.csv', import.meta.url)), 4);
@@ -193,8 +193,8 @@ export async function checkStatementImport({ call, js, until, click, button, roo
   console.log('CSV, XLS, XLSX and PDF opening, generic mapping and validation, cross-month reimbursement, investment accounting, duplicate protection, bulk inbox, undo and offline creation and deep links worked at 360px and 430px.');
 
   await size(360);
-  await navigate('/accounts', 'Accounts & Settings');
-  await click('Configuration');
+  await navigate('/accounts?panel=preferences', 'Personalization');
+  await click('Currency and accent');
   await visible('Validate Local Schema');
   await click('Validate Local Schema');
   await visible('Local database integrity check passed.');

@@ -1,4 +1,8 @@
 import { useMemo, useState } from 'react';
+import { CalendarDays, Ellipsis, FileSpreadsheet, ListChecks, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { dateRanges, getRangeWindow, type DateRange } from '../lib/analyticsRange';
+import { useLedgerToday } from '../lib/hooks/useAnalyticsData';
+import DateRangePicker from '../components/DateRangePicker';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
@@ -91,6 +95,8 @@ export default function History() {
   const [category, setCategory] = useState('');
   const [tag, setTag] = useState('');
   const [showTrash, setShowTrash] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
   const { data: accounts = [] } = useAccounts(true);
@@ -104,6 +110,25 @@ export default function History() {
     setCount(PAGE_SIZE);
     setSelected([]);
     try { sessionStorage.setItem('expense-history-' + owner, JSON.stringify({ ...next, min: '', max: '' })); } catch { /* Session storage is optional. */ }
+  }
+
+  const today = useLedgerToday();
+  const period = dateRanges.find(({ value }) => {
+    if (value === 'all' && !filters.from && !filters.to) return true;
+    const window = getRangeWindow(value, 0, today);
+    return (window.startDay ?? '') === filters.from && window.endDay === filters.to;
+  })?.value;
+
+  function changePeriod(value: DateRange) {
+    const window = getRangeWindow(value, 0, today);
+    update({ ...filters, from: window.startDay ?? '', to: window.endDay });
+  }
+
+  function toggleSelection() {
+    setSelectionMode(!selectionMode);
+    setSelected([]);
+    setAction(null);
+    setActionsOpen(false);
   }
 
   const sorted = useMemo(() => {
@@ -151,20 +176,33 @@ export default function History() {
   }
 
   return <div className="phase-page phase-history">
-    <header className="phase-header history-header"><h1>History</h1><div className="phase-actions">
-      {statementImportEnabled && <Link className="phase-chip" to="/statements?view=inbox">Import inbox</Link>}
-      <Link className="phase-chip" to="/calendar">Calendar</Link><button className="phase-chip" onClick={() => setShowTrash(!showTrash)}>{showTrash ? 'Transactions' : 'Trash'}</button>
-    </div></header>
+    <header className="phase-header history-header">
+      <h1>History</h1>
+      <button type="button" className="phase-icon-button" aria-label="More transaction actions"
+        aria-expanded={actionsOpen} aria-controls="history-actions" onClick={() => setActionsOpen(open => !open)}><Ellipsis size={20} aria-hidden="true" /></button>
+    </header>
+    <div id="history-actions" hidden={!actionsOpen} className="phase-card history-actions" aria-label="More transaction actions">
+      <Link className="phase-chip" to="/calendar"><CalendarDays size={16} aria-hidden="true" /> Calendar</Link>
+      {statementImportEnabled && <Link className="phase-chip" to="/statements?view=inbox"><FileSpreadsheet size={16} aria-hidden="true" /> Statement inbox</Link>}
+      {!showTrash && <button type="button" className="phase-chip" onClick={toggleSelection}><ListChecks size={16} aria-hidden="true" />{selectionMode ? 'Done selecting' : 'Select transactions'}</button>}
+      <button type="button" className="phase-chip" onClick={() => { setShowTrash(!showTrash); setActionsOpen(false); }}><Trash2 size={16} aria-hidden="true" />{showTrash ? 'Transactions' : 'Trash'}</button>
+    </div>
     {day && <p className="phase-muted">Showing transactions for {day}</p>}
-    {showTrash ? <TrashPanel /> : <>
+    {showTrash ? <><button type="button" className="phase-chip" onClick={() => setShowTrash(false)}>Back to transactions</button><TrashPanel /></> : <>
       <div className="phase-card history-toolbar">
-        <div className="phase-form-grid history-search-grid">
-          {input('note', 'Search notes or merchants', 'search')}
-          {select('sort', 'Sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ...(!masked ? [['largest', 'Largest'], ['smallest', 'Smallest']] as Array<[string, string]> : [])])}
+        <div className="history-search">
+          <label className="history-search-field">
+            <Search size={17} aria-hidden="true" /><span className="sr-only">Search notes or merchants</span>
+            <input className="phase-field" type="search" placeholder="Search transactions" value={filters.note}
+              onChange={event => update({ ...filters, note: event.target.value })} />
+          </label>
+          <button type="button" className="phase-chip history-filter-button" aria-expanded={filtersOpen} aria-controls="history-filters"
+            onClick={() => setFiltersOpen(open => !open)}><SlidersHorizontal size={17} aria-hidden="true" /> Filters</button>
         </div>
-        <details className="history-filter-details">
-          <summary className="phase-link">Transaction filters</summary>
+        <DateRangePicker value={period} onChange={changePeriod} />
+        <div className="history-filters" id="history-filters" hidden={!filtersOpen}>
           <div className="phase-form-grid">
+            {select('sort', 'Sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ...(!masked ? [['largest', 'Largest'], ['smallest', 'Smallest']] as Array<[string, string]> : [])])}
             {!masked && <>{input('min', 'Minimum amount')}{input('max', 'Maximum amount')}</>}
             {input('from', 'From date', 'date')}{input('to', 'Through date', 'date')}
             {select('category', 'Category', [['', 'Any category'], ...categories.map(row => [row.id, row.name] as [string, string])])}
@@ -174,13 +212,15 @@ export default function History() {
             {select('group', 'Group', [['', 'Any group'], ...groupFilters.map(type => [type, type] as [string, string])])}
             {input('friend', 'Friend')}{input('tag', 'Tag')}{input('method', 'Payment method')}
           </div>
-        </details>
-        <div className="phase-actions" aria-label="Transaction actions">
-          <button className="phase-chip" onClick={() => update(noFilters)}>Clear filters</button>
-          <button className="phase-chip" aria-pressed={selectionMode} onClick={() => { setSelectionMode(!selectionMode); setSelected([]); setAction(null); }}>Select transactions</button>
+          <div className="phase-actions"><button type="button" className="phase-chip" onClick={() => update(noFilters)}>Clear filters</button>
+            <button type="button" className="phase-chip" onClick={() => setFiltersOpen(false)}>Done</button></div>
+        </div>
+        {selectionMode && <div className="phase-actions" aria-label="Selection actions">
+          <span className="phase-muted" role="status">{selected.length} selected</span>
+          <button type="button" className="phase-chip" onClick={toggleSelection}>Done selecting</button>
           {!!selected.length && <><button className="phase-chip" onClick={() => setAction('edit')}>Change category or tag</button>
             <button className="phase-chip phase-negative" onClick={() => setAction('delete')}>Move selected to Trash</button></>}
-        </div>
+        </div>}
       </div>
       {action && <div className="phase-card">
         <h2>{action === 'delete' ? 'Confirm moving to Trash' : 'Confirm bulk change'}</h2>

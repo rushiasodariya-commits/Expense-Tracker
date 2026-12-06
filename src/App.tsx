@@ -21,6 +21,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Analytics = lazy(() => import('./pages/Analytics'));
 const Auth = lazy(() => import('./pages/Auth'));
 const Accounts = lazy(() => import('./pages/Accounts'));
+const AutomaticTracking = lazy(() => import('./components/AutomaticTracking'));
 const History = lazy(() => import('./pages/History'));
 const Friends = lazy(() => import('./pages/Friends'));
 const Automation = lazy(() => import('./pages/Automation'));
@@ -36,7 +37,10 @@ const AddExpenseModal = lazy(() => import('./components/AddExpenseModal'));
 
 function RouteScroll() {
   const { pathname, search } = useLocation();
-  useEffect(() => { window.scrollTo(0, 0); }, [pathname, search]);
+  const scrollParams = new URLSearchParams(search);
+  scrollParams.delete('manage');
+  const pageSearch = scrollParams.toString();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname, pageSearch]);
   return null;
 }
 
@@ -109,6 +113,7 @@ function Workspace() {
               <Route path="/history" element={<History />} />
               <Route path="/analytics" element={<Analytics />} />
               <Route path="/accounts" element={<Accounts />} />
+              {inboxAvailable && <Route path="/accounts/tracking" element={<AutomaticTracking />} />}
               <Route path="/friends" element={<Friends />} />
               <Route path="/automation" element={<Automation />} />
               {StatementImport && <Route path="/statements" element={<StatementImport />} />}

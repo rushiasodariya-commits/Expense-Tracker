@@ -1,32 +1,60 @@
-.upi-payment,
-.upi-actions {
+.inbox-page { width: min(100%, 45rem); }
+.inbox-tracking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--color-p-text-sub);
+  font-size: .8rem;
+}
+.inbox-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--color-p-text-sub); }
+.inbox-dot.active { background: var(--color-p-primary); }
+.inbox-summary, .inbox-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.inbox-summary { margin-top: 0; padding: 11px 8px; text-align: center; }
+.inbox-summary div + div { border-inline-start: 1px solid var(--color-p-outline); }
+.inbox-summary dt { font-size: .74rem; color: var(--color-p-text-sub); }
+.inbox-summary dd { font-size: 1.35rem; font-weight: 720; font-variant-numeric: tabular-nums; }
+.inbox-views { margin-top: 9px; }
+.inbox-views .phase-chip { justify-content: center; min-height: 44px; padding-inline: 5px; }
+.inbox-empty { min-height: 135px; display: grid; justify-items: start; align-content: center; gap: 7px; }
+.inbox-empty > svg { color: var(--color-p-primary); }
+.inbox-day { margin-top: 15px; }
+.inbox-day > h2 { margin: 0 2px 5px; color: var(--color-p-text-sub); }
+.upi-payment { display: grid; gap: 5px; margin-top: 6px; padding: 12px; }
+.inbox-payment-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content);
+  align-items: start;
+  gap: 9px;
   min-width: 0;
 }
-
-.upi-payment {
+.inbox-payment-icon {
   display: grid;
-  gap: .4rem;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--color-p-surface-high);
 }
-
-.upi-payment-heading {
-  align-items: flex-start;
-  gap: .75rem;
-  overflow-wrap: anywhere;
-}
-
-.upi-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .65rem;
-  margin-top: .5rem;
-}
-
-.upi-share {
-  align-items: end;
-  gap: .75rem;
-}
-
+.inbox-payment-icon.phase-positive { background: var(--color-p-primary-dim); }
+.inbox-name { min-width: 0; }
+.inbox-name strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-amount { text-align: end; max-width: 10rem; }
+.inbox-amount small, .inbox-payment-meta { color: var(--color-p-text-sub); font-size: .75rem; }
+.inbox-amount small { display: block; }
+.inbox-payment-meta { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+.inbox-evidence > summary { min-height: 44px; display: list-item; cursor: pointer; padding-block: 12px; color: var(--color-p-text-sub); }
+.inbox-confirm { color: var(--color-p-primary); border-color: var(--color-p-primary-border); }
+.upi-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 7px; }
+.upi-actions .phase-chip { min-height: 44px; }
+.inbox-select { display: inline-flex; min-height: 44px; align-items: center; gap: 6px; cursor: pointer; }
+.inbox-select input { accent-color: var(--color-p-primary); }
+.inbox-bulk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.upi-share { align-items: end; gap: .75rem; }
 .upi-sheet {
   position: fixed;
   z-index: 80;
@@ -36,18 +64,8 @@
   margin-inline: auto;
   max-width: 38rem;
   padding: 1.25rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
 }
-
-.upi-sheet form {
-  margin-top: 1rem;
-}
-
-.upi-sheet fieldset {
-  min-inline-size: 0;
-}
-
-.upi-field {
-  display: grid;
-  gap: .25rem;
-  min-width: 0;
-}
+.upi-sheet form { margin-top: 1rem; }
+.upi-sheet fieldset { min-inline-size: 0; }
+.upi-field { display: grid; gap: .25rem; min-width: 0; }

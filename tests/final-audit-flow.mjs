@@ -17,12 +17,12 @@ export async function checkFinalAudit({ call, js, until, click, button, root, si
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
   await navigate('/accounts', 'Accounts & Settings');
-  await click('Manage categories');
+  await js("[...document.querySelectorAll('button.settings-link')].find(el => el.querySelector('strong').textContent === 'Categories').click()");
   await click('Edit Food category');
   await until("Boolean(document.querySelector('[aria-label=\"Category name\"]'))");
   assert.equal(await js("document.querySelector('[role=dialog]').scrollWidth <= document.querySelector('[role=dialog]').clientWidth + 1"), true);
   await click('Close categories');
-  await click('Manage budgets');
+  await js("[...document.querySelectorAll('button.settings-link')].find(el => el.querySelector('strong').textContent === 'Budgets').click()");
   await setInput('[aria-label="Budget name"]', 'Audit food budget');
   await setInput('[aria-label="Target amount"]', '0.001');
   assert.equal(await js(button('Add Budget') + '.disabled'), true);
@@ -35,9 +35,12 @@ export async function checkFinalAudit({ call, js, until, click, button, root, si
   await visible('Audit food budget');
   await visible('500.01');
   await click('Close budgets');
+  await navigate('/accounts?panel=preferences', 'Home widgets');
+  await js("[...document.querySelectorAll('summary')].find(el => el.textContent.trim() === 'Home widgets').click()");
   await click('Show Savings goals');
   await navigate('/', 'No open savings goals.');
-  await navigate('/accounts', 'App lock PIN');
+  await navigate('/accounts?panel=preferences', 'App lock PIN');
+  await js("[...document.querySelectorAll('summary')].find(el => el.textContent.trim() === 'App lock PIN').click()");
   await setInput('input[autocomplete=off][inputmode=numeric]', '123456');
   await setInput('label.block.mt-2:nth-of-type(2) input[autocomplete=off][inputmode=numeric]', '123456');
   await click('Enable app lock');
@@ -52,7 +55,7 @@ export async function checkFinalAudit({ call, js, until, click, button, root, si
     await visible('Incorrect PIN.');
     await setInput('input[type=password]', '123456');
     await click('Unlock');
-    await visible('Accounts & Settings');
+    await visible('Preferences');
   } finally {
     await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await call('Emulation.setEmulatedMedia', { features: [] });
