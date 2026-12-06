@@ -220,6 +220,21 @@ async function openPage(context) {
   return page;
 }
 
+async function openSyncedAccounts(page) {
+  const accounts = page.getByRole('heading', { name: 'Accounts & Settings', exact: true });
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
+  await accounts.waitFor();
+  const storage = page.getByRole('link', { name: /^Data and storage/ });
+  if (await storage.count()) {
+    await storage.click();
+    await page.getByText('Synced', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Back to Accounts & Settings' }).click();
+    await accounts.waitFor();
+  } else {
+    await page.getByText('Synced', { exact: true }).waitFor();
+  }
+}
+
 async function checkUpgrade(page, context) {
   const jsEntry = html => html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
   const release = html => html.match(/name="expense-tracker-release" content="([0-9a-f]{40})"/)?.[1];
@@ -239,8 +254,7 @@ async function checkUpgrade(page, context) {
     console.error('Synthetic sign-in state', { requests, errors, onAppOrigin: location.origin === origin, hasCallback: location.searchParams.has('code') });
     throw error;
   }
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
-  await page.getByText('Synced', { exact: true }).waitFor();
+  await openSyncedAccounts(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
   if (nextRelease) {
     const marker = await context.newPage();
@@ -547,10 +561,9 @@ async function checkExistingApp(page, context) {
   await signIn.click();
   await page.getByRole('button', { name: 'Skip', exact: true }).click();
   const navigation = page.getByRole('navigation', { name: 'Main navigation' });
-  await navigation.getByRole('link', { name: 'Accounts' }).click();
+  await openSyncedAccounts(page);
   await page.getByRole('button', { name: 'Sign Out' }).waitFor();
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key))?.user?.id, authKey), owner);
-  await page.getByText('Synced', { exact: true }).waitFor();
   assert.ok(requests.oauth === 1 && requests.exchange === 1 && requests.gate && requests.stream);
   await page.goto(origin + '/#/statements');
   await page.locator('.phase-home').waitFor();
