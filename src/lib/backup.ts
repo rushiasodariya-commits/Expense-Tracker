@@ -14,7 +14,8 @@ const cents = z.number().int();
 const allocation = z.object({ person: id, amount: cents });
 const sharedEntry = z.object({ kind: z.enum(['bill','settlement','refund','correction']), title: text, amount: cents,
   account: id.nullable(), category: id.nullable(), event: id.nullable(), paid: z.array(allocation), shares: z.array(allocation),
-  source: id.optional(), ownerDelta: z.array(allocation).optional() });
+  source: id.optional(), ownerDelta: z.array(allocation).optional(), notes: text.optional(),
+  allocations: z.array(z.object({ bill: id, amount: cents })).optional(), linkedPosting: id.optional() });
 const ownerRow = { id, user_id: id };
 const created = { ...ownerRow, created_at: instant.nullable() };
 const flag = z.number().int().min(0).max(1).nullable();
@@ -179,7 +180,12 @@ export function validateBackup(input: unknown, owner: string) {
         (entry.category && !categoriesById.has(entry.category)) ||
         (entry.account && !accountsById.has(entry.account)) ||
         (entry.kind !== 'settlement' && !!memberAmount(entry.paid, SELF) !== !!entry.account && !refund) ||
-        (entry.ownerDelta && (!refund || entry.ownerDelta.reduce((sum, part) => sum + part.amount, 0) !== memberAmount(entry.shares, SELF) - memberAmount(entry.paid, SELF))) ||
+        (entry.ownerDelta && (entry.kind === 'settlement' || entry.ownerDelta.reduce((sum, part) => sum + part.amount, 0) !==
+          (memberAmount(entry.paid, SELF) - memberAmount(entry.shares, SELF)) * (refund ? -1 : 1))) ||
+        (entry.allocations && entry.allocations.some(part => journal.get(part.bill)?.kind !== 'bill')) ||
+        (entry.linkedPosting && (entry.kind !== 'settlement' || !planned.transactions.some(posting =>
+          posting.id === entry.linkedPosting && posting.account_id === entry.account && posting.amount_cents === entry.amount &&
+          readNote(posting.note).fields['shared-settlement']?.includes(rowId)))) ||
         [...entry.paid,...entry.shares,...(entry.ownerDelta ?? [])].some(part => part.person !== SELF && !friendIds.has(part.person))) {
       throw new Error('Backup contains an invalid shared entry.');
     }

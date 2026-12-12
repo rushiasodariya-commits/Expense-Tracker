@@ -2,6 +2,7 @@ import { MAX_POSTING, parseMinorUnits } from './ledger';
 
 export const SELF = 'self';
 export type Allocation = { person: string; amount: number };
+export type SettlementAllocation = { bill: string; amount: number };
 export type SharedKind = 'bill' | 'refund' | 'correction' | 'settlement';
 export type SharedEntry = {
   kind: SharedKind;
@@ -14,6 +15,9 @@ export type SharedEntry = {
   event: string | null;
   source?: string;
   ownerDelta?: Allocation[];
+  notes?: string;
+  allocations?: SettlementAllocation[];
+  linkedPosting?: string;
 };
 export type SharedRow = { id: string; user_id: string; occurred_at: string; payload: string };
 
@@ -53,6 +57,12 @@ export function assertSharedEntry(entry: SharedEntry) {
     if (new Set(rows.map(row => row.person)).size !== rows.length ||
       rows.some(row => !row.person || !Number.isSafeInteger(row.amount) || row.amount < 0) ||
       rows.reduce((sum, row) => sum + row.amount, 0) !== entry.amount) throw new Error('Payments and shares must each match the total.');
+  }
+  if (entry.allocations && (entry.kind !== 'settlement' || !entry.allocations.length ||
+    new Set(entry.allocations.map(row => row.bill)).size !== entry.allocations.length ||
+    entry.allocations.some(row => !row.bill || !Number.isSafeInteger(row.amount) || row.amount <= 0) ||
+    entry.allocations.reduce((sum, row) => sum + row.amount, 0) !== entry.amount)) {
+    throw new Error('Settlement allocations must add up to the payment.');
   }
 }
 

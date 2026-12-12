@@ -13,6 +13,7 @@ import { phaseThreeFields } from './phaseThreeSchema';
 import { calculateShares, SELF } from './sharedMath';
 import { adjustSavings, assignBillEvent, eventDetail, friendLedger, linkExistingExpense, linkLegacyDebt, refundShared, reverseSettlement, saveEvent, saveFriend, saveGoal, saveSharedBill, settleShared, undoSavings } from './planning/store';
 import { insertReceipt, localReceipt, receiptsFor, removeReceipt } from './planning/receipts';
+import { mergeFriends, removeAllocatedSettlement, saveSettlement, saveSplit } from './planning/splits';
 import { calendarMonth, dailyLedgerTotals } from './planning/calendar';
 import { categoryChanges, monthEstimate, readReport, recurringSummary, reportCsv, reportPeriods } from './reporting';
 import { authorizeWorkspaceIn, workspaceAccessMode } from './powersync/workspaceAccess';
@@ -458,13 +459,12 @@ describe('Phase 3 planning and attachments', () => {
     await expect(settleShared(owner, 'wrong', { ...payment, amount: 34 })).rejects.toThrow();
     await settleShared(owner, 'settled', payment);
     expect(totals()).toEqual({ available: 699962, income: 0, spent: 34 });
+    await expect(refundShared(owner, 'blocked', { source: 'bill', day, reason: 'Merchant refund' })).rejects.toThrow('recorded repayment');
+    await reverseSettlement(owner, 'settled');
+    await reverseSettlement(owner, 'settled');
     await refundShared(owner, 'partial', { source: 'bill', amount: 47, day, reason: 'Merchant refund' });
     await refundShared(owner, 'reversal', { source: 'bill', day, reason: 'Correct remainder' });
     await expect(refundShared(owner, 'extra', { source: 'bill', amount: 1, day, reason: 'Extra' })).rejects.toThrow();
-    expect(totals()).toEqual({ available: 700033, income: 0, spent: 0 });
-    expect((await friendLedger(tx as never, owner)).balances.map(row => row.outstanding)).toEqual([0, -33]);
-    await reverseSettlement(owner, 'settled');
-    await reverseSettlement(owner, 'settled');
     expect(totals()).toEqual({ available: 700000, income: 0, spent: 0 });
     expect((await friendLedger(tx as never, owner)).balances.map(row => row.outstanding)).toEqual([0, 0]);
   });
@@ -485,6 +485,28 @@ describe('Phase 3 planning and attachments', () => {
     await assignBillEvent(owner, 'bill', null);
     expect((await eventDetail(owner, 'trip')).totals).toEqual({ total: 600, personal: 600, paid: 600 });
     expect(totals()).toEqual({ available: 699329, income: 0, spent: 634 });
+  });
+
+  it('converts an expense in place, preserves partially settled shares, and merges a friend without changing cash', async () => {
+    await friends();
+    await savePosting(posting('existing-expense', 120000, { account_id: 'a', category_id: 'food' }));
+    const entry = { ...bill, kind: 'bill' as const, amount: 120000, paid: [{ person: SELF, amount: 120000 }],
+      shares: [{ person: SELF, amount: 40000 }, { person: 'alex', amount: 40000 }, { person: 'sam', amount: 40000 }] };
+    await saveSplit(owner, { id: 'safe-edit', day, entry, editing: false, originalId: 'existing-expense' });
+    expect(totals()).toEqual({ available: 580000, income: 0, spent: 40000 });
+    expect(sql("SELECT id FROM transactions WHERE account_id='a'")[0]?.id).toBe('existing-expense');
+    await saveSettlement(owner, { id: 'partial', friend: 'sam', day, direction: 1, account: 'a',
+      notes: 'Synthetic repayment', allocations: [{ bill: 'safe-edit', amount: 25000 }] });
+    await expect(saveSplit(owner, { id: 'safe-edit', day, editing: true, entry: { ...entry,
+      shares: [{ person: SELF, amount: 70000 }, { person: 'alex', amount: 40000 }, { person: 'sam', amount: 10000 }] },
+    })).rejects.toThrow('recorded repayment');
+    await mergeFriends(owner, 'alex', 'sam');
+    expect((await friendLedger(tx as never, owner)).balances[0]).toMatchObject({ id: 'alex', receivable: 55000, received: 25000 });
+    expect(totals()).toEqual({ available: 605000, income: 0, spent: 40000 });
+    await removeAllocatedSettlement(owner, 'partial');
+    await saveSplit(owner, { id: 'safe-edit', day, editing: true, ordinary: true, entry });
+    expect(totals()).toEqual({ available: 580000, income: 0, spent: 120000 });
+    expect(sql('SELECT id FROM transactions').map(row => row.id)).toEqual(['existing-expense']);
   });
 
   it('reserves funds across goals, records actual transfers once and reverses them atomically', async () => {

@@ -116,6 +116,7 @@ async function buildConfirmation(tx: Transaction, owner: string, payment: InboxP
   const category = draft.category || null;
   const method = payment.sms_method && payment.sms_method !== 'upi' ? payment.sms_method : 'UPI';
   const fields: Record<string, string[]> = { method: [method], merchant: [party] };
+  if (payment.sms_method) fields['sms-import'] = ['1'];
   const confirmedType = direction === 'outgoing' ? 'expense' : classification.includes('refund') ? 'refund' : 'income';
   if (payment.reference && (payment.kind !== 'reversal' || payment.reference !== payment.original_reference)) {
     fields['payment-ref'] = [await paymentToken(owner, confirmedType, payment.reference)];
@@ -243,7 +244,7 @@ async function buildConfirmation(tx: Transaction, owner: string, payment: InboxP
         const history = await sharedActivity(tx, owner);
         const entry = history.find(row => row.id === original.ledger_group_id)?.entry;
         if (entry?.kind !== 'settlement' || entry.source) throw new Error('The original settlement is unavailable.');
-        await addShared({ ...entry, source: original.ledger_group_id, title, shares: entry.paid, paid: entry.shares }, history);
+        await addShared({ ...entry, source: original.ledger_group_id, title, shares: entry.paid, paid: entry.shares, allocations: undefined }, history);
         break;
       }
       if (original.classification === 'transfer' && metadata.transfer?.[0]) {

@@ -25,7 +25,8 @@ const displayTime = new Intl.DateTimeFormat('en-IN', { timeZone: ledgerTimezone,
 const timeOfDay = new Intl.DateTimeFormat('en-GB', { timeZone: ledgerTimezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const minorText = (amount: number | null) => amount === null ? '' : (amount / 100).toFixed(2);
 const names = paymentApps as Record<string, string | undefined>;
-const emptyLedger: FriendLedger = { friends: [], debts: [], activity: [], balances: [] };
+const emptyLedger: FriendLedger = { friends: [], debts: [], activity: [], balances: [], debtRows: new Map(),
+  split: { obligations: [], allocations: new Map(), unallocated: new Map(), reversed: new Set() } };
 type Suggestion = ReturnType<typeof suggestPayment>;
 type ReviewDraft = Omit<PaymentReview, 'classification'> & { classification: Classification | '' };
 
@@ -132,10 +133,11 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
     setError('');
     try {
       const id = crypto.randomUUID();
-      await saveFriend(owner, id, friendName);
+      const savedFriend = await saveFriend(owner, id, friendName, true);
       setFriendName('');
-      if (split) update({ shares: [...draft.shares, { person: id, value: '' }] });
-      else update({ friend: id });
+      if (split) {
+        if (!draft.shares.some(row => row.person === savedFriend.id)) update({ shares: [...draft.shares, { person: savedFriend.id, value: '' }] });
+      } else update({ friend: savedFriend.id });
       await client.invalidateQueries({ queryKey: ['upi-review', owner] });
       await client.invalidateQueries({ queryKey: ['planning'] });
     } catch (cause) {

@@ -117,15 +117,16 @@ export default function Dashboard() {
           <BudgetCard id={primary?.id ?? null} title={now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, month: 'long' }) + ' budget'} />
           <section className="phase-two phase-friend-cards" aria-label="Friends balances">
             {[true, false].map(receivable => {
-              const people = friends.data?.filter(friend => receivable ? friend.outstanding > 0 : friend.outstanding < 0);
+              const people = friends.data?.filter(friend => receivable ? friend.receivable > 0 : friend.payable > 0);
               const Icon = receivable ? ArrowDownLeft : ArrowUpRight;
               const tone = receivable ? 'phase-positive' : 'phase-negative';
               return <Link key={String(receivable)} to={`/friends?side=${receivable ? 'receivable' : 'payable'}`} className="phase-card">
                 <div className="phase-friend-label phase-muted"><Icon size={15} className={tone} aria-hidden="true" />{receivable ? 'Friends owe you' : 'You owe friends'}</div>
-                <p className={`phase-money ${tone}`}>{amount(people?.reduce((sum, friend) => sum + Math.abs(friend.outstanding), 0))}</p>
+                <p className={`phase-money ${tone}`}>{amount(people?.reduce((sum, friend) => sum + (receivable ? friend.receivable : friend.payable), 0))}</p>
                 <p className="phase-muted">{people ? `${people.length} ${people.length === 1 ? 'friend' : 'friends'}` : friends.isError ? 'Could not load' : 'Loading…'}</p>
               </Link>;
             })}
+            <Link className="phase-card split-net" to="/friends"><p className="phase-muted">Net outstanding</p><p className="phase-money">{amount(friends.data?.reduce((sum, friend) => sum + friend.outstanding, 0))}</p></Link>
           </section>
         </div>
         <div className="home-activity">

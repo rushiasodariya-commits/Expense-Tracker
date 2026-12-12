@@ -29,4 +29,5 @@ jobs:
       - run: npm ci --include=dev
       - run: npm run verify
       - run: npx --no-install playwright-core install --with-deps --only-shell chromium
+      - run: node tests/split-browser.mjs
       - run: npm run test:release-browser
