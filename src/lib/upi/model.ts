@@ -12,12 +12,15 @@ const kind = z.enum(['payment', 'refund', 'reversal']);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const reference = z.string().regex(/^(?!0{12}$)\d{12}$/).nullable();
 const amount = z.number().int().min(1).max(MAX_POSTING).nullable();
+export const smsMethods = ['bank', 'upi', 'card', 'atm', 'transfer', 'repayment'] as const;
+export type SmsMethod = typeof smsMethods[number];
 
 export const observation = z.object({
   id: digest, capture_key: digest, source: z.string(), posted_at: z.iso.datetime(), detected_at: z.iso.datetime(),
   direction, kind, status: z.enum(paymentStatuses), debit: z.boolean(), confidence: z.number().int().min(0).max(100),
   amount_cents: amount, party: z.string().max(70).nullable(), account_suffix: z.string().regex(/^\d{4}$/).nullable(),
   reference, original_reference: reference, occurred_on: z.iso.date().nullable(), occurred_at: z.iso.datetime().nullable(),
+  sms_method: z.enum(smsMethods).optional(),
 });
 export type Observation = z.infer<typeof observation>;
 
@@ -49,6 +52,7 @@ export type InboxPayment = {
   category_id: string | null;
   booked_amount_cents: number | null;
   classification: Classification | null;
+  sms_method?: SmsMethod | null;
 };
 
 export const classifications = {
@@ -64,11 +68,12 @@ export type Classification = keyof typeof classifications;
 const outgoing: Classification[] = ['expense', 'split', 'lent', 'friend-out', 'loan-out', 'transfer', 'unresolved'];
 const incoming: Classification[] = ['income', 'cashback', 'borrowed', 'friend-in', 'loan-in', 'transfer', 'refund', 'split-refund', 'reversal'];
 
-export function optionsFor(payment: Pick<InboxPayment, 'kind' | 'payment_status'>, flow: InboxPayment['direction']): Classification[] {
+export function optionsFor(payment: Pick<InboxPayment, 'kind' | 'payment_status' | 'sms_method'>, flow: InboxPayment['direction']): Classification[] {
   if (payment.kind === 'reversal') return payment.payment_status === 'reversed' && flow === 'incoming' ? ['reversal'] : [];
   if (payment.kind === 'refund') return payment.payment_status === 'refunded' && flow === 'incoming' ? ['refund', 'split-refund'] : [];
   if (payment.payment_status === 'debited_unresolved') return flow === 'outgoing' ? ['unresolved'] : [];
   if (payment.payment_status === 'failed' || payment.payment_status === 'cancelled' || payment.payment_status === 'reversed') return [];
+  if (payment.sms_method === 'repayment') return flow === 'unknown' ? [] : ['transfer'];
   return flow === 'outgoing' ? outgoing : flow === 'incoming' ? incoming : [];
 }
 
@@ -80,7 +85,7 @@ export function needsAttention(payment: InboxPayment, now = Date.now()) {
 
 export const canBulkReview = (payment: InboxPayment) => needsAttention(payment) && payment.kind === 'payment' &&
   payment.payment_status === 'successful' && payment.amount_cents !== null && payment.direction !== 'unknown' &&
-  !payment.posting_id && !!payment.party && payment.confidence >= 70;
+  !payment.posting_id && payment.sms_method !== 'repayment' && !!payment.party && payment.confidence >= 70;
 
 export function inboxShares(total: number, friends: { person: string; value: string }[], mode: 'equal' | 'individual') {
   if (!friends.length || friends.length > 25 || friends.some(row => !row.person || row.person === SELF) ||

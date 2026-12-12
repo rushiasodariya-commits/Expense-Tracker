@@ -12,7 +12,7 @@ import { browserWorkspaceOwner, demoOwnerId, isDemo, isMultiuser, uiSettingsKey 
 import { moveToTrash, refreshLedger, restoreTrash } from './lib/transactions';
 import { setSharedInbox, sharedInboxOwner } from './lib/shareInbox';
 import { statementImportEnabled } from './lib/statements/availability';
-import { expenseNative, nativeAndroid, smsInboxTestAvailable } from './lib/native';
+import { expenseNative, nativeAndroid, bindAndroidWorkspace } from './lib/native';
 import { inboxAvailable, useNativeCaptureSync } from './lib/upi/inbox';
 import QuickEntry from './components/QuickEntry';
 import PrivacyLock from './components/PrivacyLock';
@@ -113,7 +113,7 @@ function Workspace() {
               <Route path="/history" element={<History />} />
               <Route path="/analytics" element={<Analytics />} />
               <Route path="/accounts" element={<Accounts />} />
-              {(inboxAvailable || smsInboxTestAvailable) && <Route path="/accounts/tracking" element={<AutomaticTracking />} />}
+              {(inboxAvailable || nativeAndroid) && <Route path="/accounts/tracking" element={<AutomaticTracking />} />}
               <Route path="/friends" element={<Friends />} />
               <Route path="/automation" element={<Automation />} />
               {StatementImport && <Route path="/statements" element={<StatementImport />} />}
@@ -198,7 +198,7 @@ export default function App() {
         } catch { /* Keep the saved display preferences. */ }
       }
       if (nativeAndroid) {
-        await expenseNative.bindOwner({ owner: allowed ? ownerId : null, expiresAt }).catch(() => {});
+        await bindAndroidWorkspace(allowed ? ownerId : null, expiresAt, isDemo).catch(() => {});
         if (!active || attempt !== generation) return;
       }
       setOwner(allowed ? ownerId ?? '' : '');
@@ -249,7 +249,7 @@ export default function App() {
       }
       if (event !== 'INITIAL_SESSION' && next === sessionOwner) {
         if (nativeAndroid && next && next === useOwnerStore.getState().owner) {
-          void expenseNative.bindOwner({ owner: next, expiresAt }).catch(() => {});
+          void bindAndroidWorkspace(next, expiresAt, isDemo).catch(() => {});
         }
         return;
       }

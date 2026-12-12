@@ -166,7 +166,7 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
       <Dialog.Overlay className="phase-overlay" />
       <Dialog.Content className="p-sheet upi-sheet">
         <header className="phase-between">
-          <Dialog.Title>Review UPI payment</Dialog.Title>
+          <Dialog.Title>{payment.sms_method ? 'Review bank transaction' : 'Review UPI payment'}</Dialog.Title>
           <Dialog.Close className="phase-icon-button" aria-label="Close review" disabled={busy}><X size={19} /></Dialog.Close>
         </header>
         <Dialog.Description className="phase-muted">{paymentStatusLabels[payment.payment_status]} · {payment.sources.map(source => names[source] ?? 'Android').join(', ')}</Dialog.Description>
@@ -395,7 +395,7 @@ export default function TransactionInbox() {
     <header className="phase-header">
       <Link to="/" className="phase-icon-button" aria-label="Back to Home"><ArrowLeft size={20} aria-hidden="true" /></Link>
       <div className="phase-grow"><h1>Transaction Inbox</h1></div>
-      <Link to="/accounts/tracking" className="phase-icon-button" aria-label="Automatic Tracking settings"><Bell size={19} aria-hidden="true" /></Link>
+      <Link to="/accounts/tracking" className="phase-icon-button" aria-label="SMS Synchronization settings"><Bell size={19} aria-hidden="true" /></Link>
     </header>
     <Link to="/accounts/tracking" className="inbox-tracking">
       <span className={status.active ? 'inbox-dot active' : 'inbox-dot'} aria-hidden="true" />{status.label}
@@ -420,7 +420,7 @@ export default function TransactionInbox() {
         <Inbox size={25} aria-hidden="true" />
         <h2>No pending transactions</h2>
         <p className="phase-muted">{captureAvailable && !status.active ? status.description : 'Detected payments will appear here for review before they enter your ledger.'}</p>
-        {captureAvailable && !status.active && <Link className="phase-chip" to="/accounts/tracking">Open Automatic Tracking</Link>}
+        {captureAvailable && !status.active && <Link className="phase-chip" to="/accounts/tracking">Open SMS Synchronization</Link>}
       </div>}
       {bulk.length > 0 && <div className="phase-card inbox-bulk">
         <div><h2>Confirm in bulk</h2><p className="phase-muted">{bulk.length} eligible · {selectedBulk.length} selected</p></div>
@@ -473,7 +473,7 @@ export default function TransactionInbox() {
           {pending && <details className="inbox-evidence">
             <summary>Detection details</summary>
             <p className="phase-muted">{paymentStatusLabels[row.payment_status]}{row.kind === 'reversal' ? ' · Reconciliation' : ''}</p>
-            <p className="phase-muted">Notification received {displayTime.format(new Date(row.last_posted_at))}</p>
+            <p className="phase-muted">{row.sms_method ? 'SMS received' : 'Detection time'} {displayTime.format(new Date(row.last_posted_at))}</p>
             {row.account_suffix && <p className="phase-muted">Detected account ending {row.account_suffix}</p>}
           </details>}
           {pending && <div className="upi-actions">

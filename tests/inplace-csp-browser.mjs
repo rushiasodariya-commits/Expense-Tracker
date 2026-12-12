@@ -454,9 +454,9 @@ async function checkUpi(page, databaseChunk) {
   assert.deepEqual(JSON.parse(plan.shared_payload).shares.map(share => share.amount), [35000, 25000, 40000, 20000]);
   assert.deepEqual(await page.evaluate(() => window.cspViolations), []);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Accounts' }).click();
-  await page.getByRole('link', { name: /^Automatic Tracking/ }).click();
-  await page.getByRole('heading', { name: 'Automatic Tracking' }).waitFor();
-  await page.getByText('Tracking unavailable on this device', { exact: true }).waitFor();
+  await page.getByRole('link', { name: /^SMS Synchronization/ }).click();
+  await page.getByRole('heading', { name: 'SMS Synchronization' }).waitFor();
+  await page.getByText('Available on Android', { exact: true }).waitFor();
   const suggestions = page.getByRole('switch', { name: 'Smart suggestions' });
   await suggestions.uncheck();
   await page.reload();

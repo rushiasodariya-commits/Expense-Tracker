@@ -114,7 +114,8 @@ async function buildConfirmation(tx: Transaction, owner: string, payment: InboxP
   const party = sanitizeStatementName(draft.party).slice(0, 70);
   const title = draft.note.trim().slice(0, 480) || party || classifications[classification];
   const category = draft.category || null;
-  const fields: Record<string, string[]> = { method: ['UPI'], merchant: [party] };
+  const method = payment.sms_method && payment.sms_method !== 'upi' ? payment.sms_method : 'UPI';
+  const fields: Record<string, string[]> = { method: [method], merchant: [party] };
   const confirmedType = direction === 'outgoing' ? 'expense' : classification.includes('refund') ? 'refund' : 'income';
   if (payment.reference && (payment.kind !== 'reversal' || payment.reference !== payment.original_reference)) {
     fields['payment-ref'] = [await paymentToken(owner, confirmedType, payment.reference)];

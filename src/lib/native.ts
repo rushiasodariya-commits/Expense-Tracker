@@ -2,14 +2,8 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import type { Observation } from './upi/model';
 
 export const nativeAndroid = import.meta.env.MODE.startsWith('android-') && Capacitor.getPlatform() === 'android';
-export const smsInboxTestAvailable = nativeAndroid && import.meta.env.MODE === 'android-demo';
 export const androidCallback = 'com.expensetracker.rushiasodariya://auth/callback';
 export const hdfcCaptureSource = 'com.snapwork.hdfc';
-
-export const bankSmsApps = {
-  'com.google.android.apps.messaging': 'Google Messages',
-  'com.samsung.android.messaging': 'Samsung Messages',
-} as const;
 
 export const paymentApps = {
   'com.google.android.apps.nbu.paisa.user': 'Google Pay',
@@ -20,46 +14,41 @@ export const paymentApps = {
 } as const;
 
 export type CapturePreferences = {
-  enabled: boolean;
-  incoming: boolean;
-  outgoing: boolean;
   suggestions: boolean;
-  bankSms: boolean;
-  sources: string[];
   accounts: Record<string, string>;
 };
 
-export type CaptureState = CapturePreferences & {
+export type SmsStatus = {
+  enabled: boolean;
   permission: boolean;
-  connected: boolean;
-  signedIn: boolean;
   queued: number;
-  storageProblem: boolean;
-  bankSmsApp: keyof typeof bankSmsApps | null;
-  defaultSmsAppDetected: boolean;
-  lastNotification: {
-    source: keyof typeof paymentApps;
-    packageName: string;
-    receivedAt: number;
-    parsedStatus: Observation['status'] | null;
-    direction: Observation['direction'] | null;
-    queueState: 'queued' | 'duplicate' | 'synced' | 'skipped';
-    reason: string | null;
-  } | null;
+  lastScan: number;
+  lastUpload: number;
+  uploaded: number;
+  uncertain: number;
+  error: string | null;
 };
 
-export type NotificationSelfTestStatus = 'delivered' | 'listener_off' | 'notifications_off' | 'timed_out' | 'busy';
+export const smsSync = registerPlugin<{
+  status(options: { owner: string }): Promise<SmsStatus>;
+  grant(options: { owner: string }): Promise<SmsStatus>;
+  settings(): Promise<void>;
+  configure(options: { owner: string; enabled: boolean }): Promise<SmsStatus>;
+  sync(options: { owner: string }): Promise<SmsStatus>;
+  preview(options: { owner: string; start: number; end: number; checkpoint: number }): Promise<{
+    rows: Observation[]; checkpoint: number; more: boolean;
+  }>;
+  confirmPreview(options: { owner: string; ids: string[] }): Promise<SmsStatus>;
+}>('SmsSync');
 
 interface ExpenseNativePlugin {
   authGet(options: { key: string }): Promise<{ value: string | null }>;
   authSet(options: { key: string; value: string | null }): Promise<void>;
   openAuth(options: { url: string }): Promise<void>;
   takeAuthCode(): Promise<{ code?: string; failed?: boolean }>;
-  bindOwner(options: { owner: string | null; expiresAt: number }): Promise<void>;
-  captureState(options: { owner: string }): Promise<CaptureState>;
-  configureCapture(options: CapturePreferences & { owner: string }): Promise<CaptureState>;
-  notificationSettings(): Promise<void>;
-  notificationSelfTest(): Promise<{ status: NotificationSelfTestStatus }>;
+  bindOwner(options: { owner: string | null; expiresAt: number; url?: string; key?: string }): Promise<void>;
+  captureState(options: { owner: string }): Promise<CapturePreferences>;
+  configureCapture(options: CapturePreferences & { owner: string }): Promise<CapturePreferences>;
   queuedPayments(options: { owner: string; offset?: number }): Promise<{ events: unknown[] }>;
   acknowledgePayments(options: { owner: string; ids: string[] }): Promise<void>;
   clearCapture(options: { owner: string }): Promise<void>;
@@ -67,6 +56,13 @@ interface ExpenseNativePlugin {
 }
 
 export const expenseNative = registerPlugin<ExpenseNativePlugin>('ExpenseNative');
+
+export function bindAndroidWorkspace(owner: string | null, expiresAt: number, demo: boolean) {
+  return expenseNative.bindOwner({ owner, expiresAt,
+    url: owner && !demo ? import.meta.env.VITE_SUPABASE_URL : '',
+    key: owner && !demo ? import.meta.env.VITE_SUPABASE_ANON_KEY : '',
+  });
+}
 
 export const nativeAuthStorage = {
   async getItem(key: string) {
