@@ -1,6 +1,7 @@
 package com.expensetracker.rushiasodariya;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -25,6 +26,7 @@ final class CaptureListenerSelfTest {
 
     private CaptureListenerSelfTest() {}
 
+    @SuppressLint("NotificationPermission") // The legacy test checks the runtime permission before posting.
     static void run(Context context, Consumer<String> complete) {
         if (pending != null) {
             complete.accept("busy");

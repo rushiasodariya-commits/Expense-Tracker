@@ -133,6 +133,15 @@ final class CaptureStore extends SQLiteOpenHelper {
         }
     }
 
+    void setReviewPreferences(String owner, JSONObject wanted) throws Exception {
+        synchronized (LOCK) {
+            requireOwner(owner);
+            JSONObject saved = config(owner);
+            configure(owner, saved.put("suggestions", wanted.getBoolean("suggestions"))
+                .put("accounts", wanted.getJSONObject("accounts")));
+        }
+    }
+
     CaptureTarget captureTarget(String source, String packageName, long posted) throws Exception {
         synchronized (LOCK) {
             if (!PaymentNotice.supports(source)) return null;

@@ -2,16 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <queries>
-        <!-- Visibility for the two supported SMS apps when Android filters the protected intent. -->
-        <package android:name="com.google.android.apps.messaging" />
-        <package android:name="com.samsung.android.messaging" />
-        <intent>
-            <action android:name="android.provider.Telephony.SMS_DELIVER" />
-        </intent>
-    </queries>
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -43,14 +37,9 @@
         </activity>
 
         <service
-            android:name=".PaymentNotificationListener"
-            android:label="@string/app_name"
+            android:name=".SmsSyncJob"
             android:exported="false"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

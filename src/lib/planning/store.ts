@@ -3,10 +3,11 @@ import { powerSync } from '../powersync/db';
 import { datedPosting, stableId, validDay } from '../automation';
 import { CASH_MOVEMENT, localDate, MAX_POSTING, readNote, writeNote } from '../ledger';
 import { groupPostings, insertPosting, postingSelect, validatePostingReferences, type HistoryRow, type Posting } from '../transactions';
-import { activitySign, assertSharedEntry, memberAmount, ownerNet, refundShares, SELF, type SharedEntry, type SharedRow } from '../sharedMath';
+import { activitySign, assertSharedEntry, memberAmount, refundShares, SELF, type SharedEntry, type SharedRow } from '../sharedMath';
+import { requirePreservedAllocations, splitObligations, settlementParty } from '../splitObligations';
 
 export type Friend = { id: string; name: string };
-export type LegacyDebt = { id: string; borrower_name: string; balance_remaining_cents: number; settled_at: string | null; friend_id: string | null };
+export type LegacyDebt = { id: string; borrower_name: string; original_amount_cents: number; balance_remaining_cents: number; settled_at: string | null; friend_id: string | null };
 export type Event = { id: string; name: string; start_day: string; end_day: string; budget_cents: number | null; participants: string; categories: string; tags: string; archived: number };
 export type Goal = { id: string; name: string; target_cents: number; target_day: string | null; account_id: string | null; archived: number };
 export type Saving = { id: string; goal_id: string; account_id: string; other_account_id: string | null; delta_cents: number; reversal_of: string | null; note: string; occurred_at: string };
@@ -28,34 +29,81 @@ export async function sharedActivity(tx: Reader, owner: string) {
 export async function friendLedger(tx: Reader, owner: string) {
   const friends = await tx.getAll<Friend>('SELECT id,name FROM friends WHERE user_id=? ORDER BY name,id', [owner]);
   const debts = await tx.getAll<LegacyDebt>(
-    'SELECT d.id,d.borrower_name,d.balance_remaining_cents,d.settled_at,l.friend_id FROM debts d LEFT JOIN friend_legacy_links l ON l.user_id=d.user_id AND l.debt_id=d.id WHERE d.user_id=?', [owner]);
+    'SELECT d.*,l.friend_id FROM debts d LEFT JOIN friend_legacy_links l ON l.user_id=d.user_id AND l.debt_id=d.id WHERE d.user_id=?', [owner]);
   const activity = await sharedActivity(tx, owner);
-  const balances = new Map<string, { id: string; person: string; outstanding: number; shared: number; legacy: number }>(
-    friends.map(friend => [friend.id, { id: friend.id, person: friend.name, outstanding: 0, shared: 0, legacy: 0 }]));
+  const split = splitObligations(activity);
+  const balance = (id: string, person: string) => ({
+    id, person, outstanding: 0, shared: 0, legacy: 0, receivable: 0, payable: 0, pending: 0,
+    billedToReceive: 0, billedToPay: 0, received: 0, paid: 0,
+  });
+  const balances = new Map(friends.map(friend => [friend.id, balance(friend.id, friend.name)]));
+  function add(person: ReturnType<typeof balance>, signed: number, original: number, direction: number, kind: 'shared' | 'legacy') {
+    person[kind] += signed;
+    person.outstanding += signed;
+    person.pending += Number(signed !== 0);
+    if (direction > 0) { person.receivable += signed; person.billedToReceive += original; }
+    else { person.payable -= signed; person.billedToPay += original; }
+  }
+  for (const item of split.obligations) {
+    const person = balances.get(item.friend);
+    if (person) add(person, (item.amount - item.settled) * item.direction, item.amount, item.direction, 'shared');
+  }
   for (const row of activity) {
-    for (const change of ownerNet(row.entry)) {
-      const person = balances.get(change.person);
-      if (person) { person.shared += change.amount; person.outstanding += change.amount; }
+    if (row.entry.kind !== 'settlement' || row.entry.source || split.reversed.has(row.id)) continue;
+    const { friend, direction } = settlementParty(row.entry);
+    const person = friend && balances.get(friend);
+    if (person) {
+      person[direction > 0 ? 'received' : 'paid'] += row.entry.amount;
+      const credit = split.unallocated.get(row.id) ?? 0;
+      if (credit) add(person, -direction * credit, credit, -direction, 'shared');
     }
   }
+  const postings = await tx.getAll<HistoryRow>(postingSelect + ' WHERE t.user_id=? AND t.debt_id IS NOT NULL ORDER BY julianday(t.occurred_at),t.id', [owner]);
+  const debtRows = new Map<string, HistoryRow[]>();
+  for (const row of postings) {
+    if (!row.debt_id) continue;
+    const rows = debtRows.get(row.debt_id) ?? [];
+    rows.push(row);
+    debtRows.set(row.debt_id, rows);
+  }
   for (const debt of debts) {
-    if (debt.settled_at || !debt.balance_remaining_cents) continue;
     const label = debt.borrower_name.trim();
-    const id = debt.friend_id ?? 'legacy:' + label.toLowerCase();
-    const person = balances.get(id) ?? { id, person: label, outstanding: 0, shared: 0, legacy: 0 };
-    person.legacy += debt.balance_remaining_cents;
-    person.outstanding += debt.balance_remaining_cents;
+    const id = debt.friend_id ?? 'legacy:' + debt.id;
+    const person = balances.get(id) ?? balance(id, label);
+    const entries = debtRows.get(debt.id) ?? [];
+    const direction = debt.original_amount_cents < 0 || debt.balance_remaining_cents < 0 ||
+      entries.some(row => readNote(row.note).fields['friend-paid']) || entries[0]?.type === 'income' ? -1 : 1;
+    add(person, debt.settled_at ? 0 : debt.balance_remaining_cents, Math.abs(debt.original_amount_cents), direction, 'legacy');
+    for (const row of entries) {
+      if (row.type === (direction > 0 ? 'income' : 'expense') && !readNote(row.note).fields['friend-paid']) person[direction > 0 ? 'received' : 'paid'] += row.amount_cents;
+    }
     balances.set(id, person);
   }
-  return { friends, debts, activity, balances: [...balances.values()] };
+  return { friends, debts, debtRows, activity, split, balances: [...balances.values()] };
 }
 
-export async function saveFriend(owner: string, id: string, name: string) {
-  if (!name.trim() || name.trim().length > 80) throw new Error('Enter a name up to 80 characters.');
-  await powerSync.writeTransaction(async tx => {
+export type FriendLedger = Awaited<ReturnType<typeof friendLedger>>;
+const friendName = (name: string) => name.trim().replace(/\s+/g, ' ');
+const friendKey = (name: string) => friendName(name).normalize('NFKC').toLowerCase();
+
+export async function saveFriend(owner: string, id: string, name: string, stableNameId = false) {
+  name = friendName(name);
+  if (!name || name.length > 80) throw new Error('Enter a name up to 80 characters.');
+  return powerSync.writeTransaction(async tx => {
     const old = await tx.getOptional('SELECT id FROM friends WHERE id=? AND user_id=?', [id, owner]);
-    if (old) await tx.execute('UPDATE friends SET name=? WHERE id=? AND user_id=?', [name.trim(), id, owner]);
-    else await tx.execute('INSERT INTO friends (id,user_id,name,created_at) VALUES (?,?,?,?)', [id, owner, name.trim(), new Date().toISOString()]);
+    const matches = (await tx.getAll<Friend>('SELECT id,name FROM friends WHERE user_id=? AND id<>? ORDER BY id', [owner, id]))
+      .filter(row => friendKey(row.name) === friendKey(name));
+    if (matches.length > 1 || old && matches.length) throw new Error('That name is already in use. Choose the existing friend or use a distinctive name.');
+    if (matches.length) return matches[0];
+    if (old) await tx.execute('UPDATE friends SET name=? WHERE id=? AND user_id=?', [name, id, owner]);
+    else {
+      if (stableNameId) {
+        const stable = await stableId('friend|' + owner + '|' + friendKey(name));
+        if (!await tx.getOptional('SELECT id FROM friends WHERE id=? AND user_id=?', [stable, owner])) id = stable;
+      }
+      await tx.execute('INSERT INTO friends (id,user_id,name,created_at) VALUES (?,?,?,?)', [id, owner, name, new Date().toISOString()]);
+    }
+    return { id, name };
   });
 }
 
@@ -78,7 +126,7 @@ export async function sharedPostings(owner: string, id: string, occurredAt: stri
   assertSharedEntry(entry);
   const postings: Posting[] = [];
   const sign = activitySign(entry);
-  const cash = entry.kind === 'settlement'
+  const cash = entry.linkedPosting ? 0 : entry.kind === 'settlement'
     ? memberAmount(entry.shares, SELF) - memberAmount(entry.paid, SELF)
     : -memberAmount(entry.paid, SELF) * sign;
   const personal = entry.kind === 'settlement' ? 0 : memberAmount(entry.shares, SELF) * sign;
@@ -105,7 +153,7 @@ async function insertShared(tx: Transaction, owner: string, id: string, occurred
   }
 }
 
-function checkedDay(day: string) {
+export function checkedDay(day: string) {
   if (!validDay(day) || day > localDate()) throw new Error('Choose a date through today.');
   return day === localDate() ? new Date().toISOString() : datedPosting(day);
 }
@@ -137,17 +185,23 @@ export async function settleShared(owner: string, id: string, input: { friend: s
 
 export function settlementEntry(activity: Awaited<ReturnType<typeof sharedActivity>>,
   input: { friend: string; amount: number; account: string; day: string; event: string | null; direction: number }): SharedEntry {
-  const scoped = activity.filter(row => !input.event || row.entry.event === input.event);
-  const balance = (rows: typeof activity) => rows.reduce((sum, row) => sum + memberAmount(ownerNet(row.entry), input.friend), 0);
-  const totals = [balance(scoped), balance(scoped.filter(row => localDate(new Date(row.occurred_at)) <= input.day)), balance(activity)];
-  if (totals.some(total => Math.sign(total) !== input.direction || input.amount > Math.abs(total))) {
+  let remaining = input.amount;
+  const allocations = [];
+  for (const row of splitObligations(activity).obligations) {
+    if (row.friend !== input.friend || row.direction !== input.direction ||
+      (input.event && row.bill.entry.event !== input.event) || localDate(new Date(row.bill.occurred_at)) > input.day) continue;
+    const amount = Math.min(remaining, row.amount - row.settled);
+    if (amount > 0) allocations.push({ bill: row.bill.id, amount });
+    remaining -= amount;
+  }
+  if (remaining || !allocations.length) {
     throw new Error('Check the settlement date, direction and outstanding balance.');
   }
   const paid = input.direction > 0 ? input.friend : SELF;
   const received = paid === SELF ? input.friend : SELF;
   return { kind: 'settlement', title: paid === SELF ? 'Settlement paid' : 'Settlement received',
     amount: input.amount, paid: [{ person: paid, amount: input.amount }], shares: [{ person: received, amount: input.amount }],
-    account: input.account, event: input.event, category: null };
+    account: input.account, event: input.event, category: null, allocations };
 }
 
 export async function reverseSettlement(owner: string, source: string) {
@@ -155,9 +209,9 @@ export async function reverseSettlement(owner: string, source: string) {
   await powerSync.writeTransaction(async tx => {
     if (await tx.getOptional('SELECT id FROM shared_activity WHERE id=? AND user_id=?', [id, owner])) return;
     const original = (await sharedActivity(tx, owner)).find(row => row.id === source)?.entry;
-    if (original?.kind !== 'settlement' || original.source) throw new Error('Choose an original settlement.');
+    if (original?.kind !== 'settlement' || original.source || original.linkedPosting) throw new Error('Choose an original manual settlement.');
     await insertShared(tx, owner, id, new Date().toISOString(), {
-      ...original, source, title: 'Reversal · ' + original.title, paid: original.shares, shares: original.paid,
+      ...original, source, title: 'Reversal · ' + original.title, paid: original.shares, shares: original.paid, allocations: undefined,
     });
   });
 }
@@ -172,8 +226,10 @@ export async function refundShared(owner: string, id: string, input: { source: s
     const children = rows.filter(row => row.entry.source === source.id).map(row => row.entry);
     const amount = input.amount ?? source.entry.amount - children.reduce((sum, child) => sum + child.amount, 0);
     const allocations = refundShares(source.entry, children, amount);
-    await insertShared(tx, owner, id, occurredAt, { ...source.entry, ...allocations, source: source.id, amount,
-      title: input.reason.trim(), kind: input.amount === undefined ? 'correction' : 'refund' });
+    const entry: SharedEntry = { ...source.entry, ...allocations, source: source.id, amount,
+      title: input.reason.trim(), kind: input.amount === undefined ? 'correction' : 'refund' };
+    requirePreservedAllocations(splitObligations(rows), splitObligations([...rows, { id, entry, occurred_at: occurredAt }]));
+    await insertShared(tx, owner, id, occurredAt, entry);
   });
 }
 

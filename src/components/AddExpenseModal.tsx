@@ -4,16 +4,16 @@ import { useController, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
-  X, Camera, Loader2, ArrowDownRight, ArrowUpRight, ArrowLeftRight, Plus, Users, Calculator, Trash2
+  X, Camera, Loader2, ArrowDownRight, ArrowUpRight, ArrowLeftRight, Plus, Users
 } from 'lucide-react';
-import { formatCurrency, cleanTransactionNote, extractSplitGroupId, formatTransactionNote } from '../lib/utils';
+import { extractSplitGroupId, formatTransactionNote } from '../lib/utils';
 import { powerSync } from '../lib/powersync/db';
 import { useAccounts, useCategories, useReceiptPresets } from '../lib/hooks/queries';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
 import { useUIStore } from '../stores/useUIStore';
 import { getExpenseOwner } from '../lib/supabase/client';
-import { allocateEqual, localDate, parseMinorUnits, readNote, writeNote } from '../lib/ledger';
-import { assertPostingCanDetach, insertPosting, moveToTrash, refreshLedger, savePosting, validatePostingReferences, type Posting } from '../lib/transactions';
+import { localDate, parseMinorUnits, readNote, writeNote } from '../lib/ledger';
+import { insertPosting, moveToTrash, refreshLedger, savePosting, validatePostingReferences, type Posting } from '../lib/transactions';
 import { getOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { containsVerification, normalizeMerchant } from '../lib/automation';
 import { confirmImports, duplicateFor } from '../lib/automationStore';
@@ -21,6 +21,12 @@ import { insertReceipt, prepareReceipt } from '../lib/planning/receipts';
 import { v4 as uuidv4 } from 'uuid';
 import { scanReceiptImage } from '../lib/ocr/receiptScanner';
 import { getCategoryIcon } from '../lib/constants';
+import SplitFields from './SplitFields';
+import { newSplit, splitDraft, splitEntry } from '../lib/planning/splitDraft';
+import { saveSplit } from '../lib/planning/splits';
+import { saveFriend } from '../lib/planning/store';
+import { SELF, type SharedEntry } from '../lib/sharedMath';
+import './split-expenses.css';
 
 // ─── Schemas ────────────────────────────────────────────────────────────────
 
@@ -54,7 +60,6 @@ const transferSchema = z.object({
 // ─── Split Leg Type ──────────────────────────────────────────────────────────
 
 type SplitLeg = { id: string; accountId: string; amount: string };
-type FriendSplit = { id: string; name: string; amount: string; debtId?: string; txId?: string };
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -84,15 +89,18 @@ export default function AddExpenseModal({
   const [splitSubmitting, setSplitSubmitting] = useState(false);
 
   // ── Split with others state ──────────────────────────────────────────────
-  const [isSplitWithOthers, setIsSplitWithOthers] = useState(false);
-  const [friendSplits, setFriendSplits] = useState<FriendSplit[]>([]);
+  const [isSplitWithOthers, setIsSplitWithOthers] = useState(advancedDraft?.openSplit ?? false);
+  const owner = useOwnerStore(state => state.owner);
+  const [friendsDraft, setFriendsDraft] = useState(newSplit);
+  const [formError, setFormError] = useState('');
+  const [operationId, setOperationId] = useState(() => crypto.randomUUID());
 
   // ── Edit query ──────────────────────────────────────────────────────────
   const { data: editingTx } = useQuery({
-    queryKey: ['transaction', editingTransactionId],
+    queryKey: ['transactions', 'edit', owner, editingTransactionId],
     queryFn: async () => {
       if (!editingTransactionId) return null;
-      return powerSync.getOptional<any>('SELECT * FROM transactions WHERE id = ?', [editingTransactionId]);
+      return powerSync.getOptional<any>('SELECT * FROM transactions WHERE id = ? AND user_id=?', [editingTransactionId, owner]);
     },
     enabled: !!editingTransactionId && open,
   });
@@ -128,6 +136,8 @@ export default function AddExpenseModal({
     enabled: !!editingTx && open,
   });
 
+  const editFields = readNote(editingTx?.note).fields;
+  const editBillId = editFields['shared-personal']?.[0] ?? editFields['shared-cash']?.[0];
   const isEditingSplit = (splitSiblings?.length ?? 0) > 1;
 
   // ── Expense / income form ───────────────────────────────────────────────
@@ -166,27 +176,6 @@ export default function AddExpenseModal({
   const isSplitBalanced = Math.abs(splitRemainder) < 0.01;
 
   // ── Split with others computed values ────────────────────────────────────
-  const friendSplitsTotal = friendSplits.reduce((sum, f) => sum + (parseFloat(f.amount) || 0), 0);
-  const rawUserShare = (watchedAmount || 0) - friendSplitsTotal;
-  const userShare = Math.round(rawUserShare * 100) / 100;
-
-  const addFriendSplit = () =>
-    setFriendSplits(prev => [...prev, { id: uuidv4(), name: '', amount: '' }]);
-
-  const removeFriendSplit = (id: string) =>
-    setFriendSplits(prev => prev.filter(f => f.id !== id));
-
-  const updateFriendSplit = (id: string, field: 'name' | 'amount', value: string) =>
-    setFriendSplits(prev => prev.map(f => f.id === id ? { ...f, [field]: value } : f));
-
-  const handleDivideEqually = () => {
-    const total = parseMinorUnits(String(watchedAmount));
-    if (!total || !friendSplits.length) return;
-    const shares = allocateEqual(total, friendSplits.length + 1);
-    setFriendSplits(previous => previous.map((friend, index) => ({ ...friend, amount: (shares[index] / 100).toFixed(2) })));
-  };
-
-  // ── Split helpers ───────────────────────────────────────────────────────
   const addSplitLeg = () =>
     setSplitLegs(prev => [...prev, { id: uuidv4(), accountId: '', amount: '' }]);
 
@@ -205,7 +194,7 @@ export default function AddExpenseModal({
     const firstId = accounts && accounts.length > 0 ? (accounts[0] as any).id : '';
     const acctId = accounts?.some(account => account.id === defaultAccountId) ? defaultAccountId ?? firstId : firstId;
     return {
-      amount: advancedDraft && parseMinorUnits(advancedDraft.amount) ? Number(advancedDraft.amount) : undefined,
+      amount: advancedDraft?.amount && parseMinorUnits(advancedDraft.amount) ? Number(advancedDraft.amount) : undefined,
       type: advancedDraft?.type === 'income' ? 'income' as const : 'expense' as const,
       account_id: advancedDraft?.accountId || acctId,
       category_id: advancedDraft?.categoryId ?? '',
@@ -235,9 +224,11 @@ export default function AddExpenseModal({
     setKeepReceipt(false);
     setEditingTransactionId(null);
     setMode('expense');
+    setOperationId(crypto.randomUUID());
     resetSplitState();
     setIsSplitWithOthers(false);
-    setFriendSplits([]);
+    setFriendsDraft(newSplit());
+    setFormError('');
     reset(getDefaultExpenseValues());
     tReset(getDefaultTransferValues());
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -286,60 +277,20 @@ export default function AddExpenseModal({
             occurred_at: localDate(new Date(editingTx.occurred_at)),
           });
         } else {
-          // Check if this transaction is part of a "Split with others" group
-          const splitGroupId = extractSplitGroupId(editingTx.note);
-          if (splitGroupId) {
-            const siblings = await powerSync.getAll<any>(
-              `SELECT t.*, a.name as account_name FROM transactions t
-               LEFT JOIN accounts a ON t.account_id = a.id
-               WHERE t.note LIKE ?
-               ORDER BY t.created_at ASC`,
-              [`%[split:${splitGroupId}]%`]
-            );
-
-            const friends: FriendSplit[] = [];
-            let totalCents = 0;
-            let userTx: any = null;
-
-            for (const s of siblings) {
-              totalCents += s.amount_cents;
-              if (s.debt_id) {
-                const debt = await powerSync.getOptional<any>(
-                  'SELECT id, borrower_name FROM debts WHERE id = ?',
-                  [s.debt_id]
-                );
-                friends.push({
-                  id: uuidv4(),
-                  name: debt?.borrower_name || '',
-                  amount: (s.amount_cents / 100).toFixed(2),
-                  debtId: s.debt_id,
-                  txId: s.id,
-                });
-              } else {
-                userTx = s;
-              }
-            }
-
+          if (editBillId) {
+            const row = await powerSync.getOptional<{ payload: string }>('SELECT payload FROM shared_activity WHERE id=? AND user_id=?', [editBillId, owner]);
+            if (!row) { setFormError('The shared expense is still syncing. Open it again after sync.'); return; }
+            const bill = JSON.parse(row.payload) as SharedEntry;
+            if (bill.kind !== 'bill') { setFormError('Open Friends to correct this shared adjustment.'); return; }
             setIsSplitWithOthers(true);
-            setFriendSplits(friends.length > 0 ? friends : [{ id: uuidv4(), name: '', amount: '' }]);
+            setFriendsDraft(splitDraft(bill));
             setMode('expense');
-            reset({
-              amount: totalCents / 100,
-              type: 'expense',
-              account_id: userTx ? userTx.account_id : editingTx.account_id,
-              category_id: userTx ? (userTx.category_id || '') : (editingTx.category_id || ''),
-              note: formatTransactionNote(editingTx.note),
-              merchant: labelledMerchant,
-              occurred_at: localDate(new Date(editingTx.occurred_at)),
-              is_loan: false,
-              borrower_name: '',
-            });
+            reset({ amount: bill.amount / 100, type: 'expense', account_id: bill.account ?? getDefaultExpenseValues().account_id,
+              category_id: bill.category ?? '', note: bill.title, merchant: labelledMerchant, occurred_at: localDate(new Date(editingTx.occurred_at)), is_loan: false });
             return;
           }
-
           setIsSplitWithOthers(false);
-          setFriendSplits([]);
-
+          setFriendsDraft(newSplit());
           // Check if debt_id belongs to an actual debt record vs a split/transfer group UUID
           const debtRow = editingTx.debt_id
             ? await powerSync.getOptional<any>('SELECT id, borrower_name FROM debts WHERE id = ?', [editingTx.debt_id])
@@ -360,11 +311,12 @@ export default function AddExpenseModal({
           });
         }
       } else if (!editingTransactionId) {
+        setIsSplitWithOthers(advancedDraft?.openSplit ?? false);
         reset(getDefaultExpenseValues());
         tReset(getDefaultTransferValues());
       }
     })();
-  }, [editingTx, open, editingTransactionId, reset, tReset, getDefaultExpenseValues, getDefaultTransferValues]);
+  }, [editingTx, editBillId, owner, open, editingTransactionId, reset, tReset, getDefaultExpenseValues, getDefaultTransferValues, advancedDraft?.openSplit]);
 
   // ── Submit split payment ────────────────────────────────────────────────
   const onSplitSubmit = async () => {
@@ -456,7 +408,7 @@ export default function AddExpenseModal({
 
   const onSubmit = async (data: any) => {
     // Validate account when not in split mode
-    if (!data.account_id) {
+    if (!data.account_id && (!isSplitWithOthers || friendsDraft.payer === SELF)) {
       setError('account_id', { message: 'Account is required' });
       return;
     }
@@ -467,8 +419,22 @@ export default function AddExpenseModal({
       if (!userId) throw new Error('Not authenticated');
 
       const amount_cents = parseMinorUnits(String(data.amount));
+      setFormError('');
+      if (!amount_cents) throw new Error('Use a positive amount with at most two decimal places.');
+      if (isSplitWithOthers || editBillId) {
+        const ordinary = !isSplitWithOthers;
+        const entry = ordinary ? { ...friendsDraft.original!, title: data.note.trim() || 'Expense', amount: amount_cents, account: data.account_id || null,
+          category: data.category_id || null } : splitEntry(amount_cents, friendsDraft, data.note, data.account_id, data.category_id);
+        await saveSplit(userId, { id: editBillId ?? operationId, day: data.occurred_at, entry, editing: !!editBillId,
+          originalId: !editBillId ? editingTransactionId ?? undefined : undefined, ordinary });
+        completeDraft();
+        void refreshLedger(queryClient);
+        resetToNew();
+        onOpenChange(false);
+        return;
+      }
       const previous = readNote(editingTx?.note).fields;
-      if (previous.reconcile || previous.subscription || previous.refund || previous['shared-personal'] || previous['shared-cash'] ||
+      if (previous.reconcile || previous.subscription || previous.refund || previous.split || previous['friend-paid'] || previous['shared-personal'] || previous['shared-cash'] ||
           previous['shared-refund'] || previous['shared-settlement'] || previous['saving-transfer'] || (editingTransactionId && await powerSync.getOptional(
         "SELECT id FROM transactions WHERE user_id=? AND type='income' AND instr(note,?)>0 LIMIT 1", [userId, '[refund:' + editingTransactionId + ']']))) {
         throw new Error('Open the related transaction, subscription, or reconciliation history to review this posting.');
@@ -477,7 +443,7 @@ export default function AddExpenseModal({
       const posting: Posting = { id: advancedDraft?.id ?? uuidv4(), user_id: userId, type: data.type,
         amount_cents, account_id: data.account_id, category_id: data.category_id || null, debt_id: null,
         note: writeNote(data.note, draftFields()), occurred_at: dateFromInput(data.occurred_at), created_at: new Date().toISOString() };
-      if (!editingTransactionId && !data.is_loan && !isSplitWithOthers) {
+      if (!editingTransactionId && !data.is_loan) {
         if (receiptReviewed.current) {
           const duplicate = await duplicateFor(powerSync, posting);
           if (duplicate && !confirm('A similar payment exists. Confirm that this receipt is a separate payment.')) return;
@@ -486,6 +452,8 @@ export default function AddExpenseModal({
             receipt ? tx => insertReceipt(tx, userId, posting.id, crypto.randomUUID(), receipt) : undefined);
         } else await savePosting(posting);
       } else {
+        const lenderOrBorrower = !editingTransactionId && data.is_loan && data.borrower_name
+          ? await saveFriend(userId, crypto.randomUUID(), data.borrower_name, true) : null;
         await powerSync.writeTransaction(async tx => {
           await validatePostingReferences(tx, posting);
           if (editingTx?.type === 'income' && editingTx.debt_id) throw new Error('Record corrections through the linked loan.');
@@ -498,163 +466,6 @@ export default function AddExpenseModal({
               throw new Error('Unlink this legacy balance in Friends before removing its loan.');
             }
           };
-          // ── Handle "Split with others" ──
-          if (isSplitWithOthers && data.type === 'expense') {
-            if (friendSplits.length === 0) {
-              throw new Error('Add at least one person who owes you.');
-            }
-            for (const f of friendSplits) {
-              if (!f.name.trim()) {
-                throw new Error('Enter a name for each person who owes you.');
-              }
-              const amt = parseMinorUnits(f.amount);
-              if (!amt || amt <= 0) {
-                throw new Error('Enter a valid amount for each person.');
-              }
-            }
-
-            const rawCleanNote = cleanTransactionNote(data.note).trim();
-            const occurredAtIso = posting.occurred_at;
-            const nowIso = new Date().toISOString();
-            const existingGroupId = editingTx ? extractSplitGroupId(editingTx.note) : null;
-            const splitGroupId = existingGroupId || uuidv4();
-            const splitFields = { ...readNote(editingTx?.note).fields, ...draftFields(), split: [splitGroupId] };
-            const myNote = writeNote(rawCleanNote, splitFields);
-            const userShareCents = amount_cents - friendSplits.reduce((sum, friend) => sum + parseMinorUnits(friend.amount)!, 0);
-            if (userShareCents < 0) throw new Error('The amounts owed exceed the total expense.');
-
-            if (editingTransactionId && existingGroupId) {
-              // Editing existing split group
-              const existingSiblings = await tx.getAll<any>(
-                `SELECT id, debt_id FROM transactions WHERE note LIKE ?`,
-                [`%[split:${splitGroupId}]%`]
-              );
-              const existingUserTx = existingSiblings.find((s: any) => !s.debt_id);
-
-              if (userShareCents > 0) {
-                if (existingUserTx) {
-                  await tx.execute(
-                    `UPDATE transactions SET amount_cents=?, account_id=?, category_id=?, note=?, occurred_at=? WHERE id=?`,
-                    [userShareCents, data.account_id, data.category_id || null, myNote, occurredAtIso, existingUserTx.id]
-                  );
-                } else {
-                  await tx.execute(
-                    `INSERT INTO transactions (id, user_id, amount_cents, type, occurred_at, account_id, category_id, debt_id, note, created_at) VALUES (?, ?, ?, 'expense', ?, ?, ?, NULL, ?, ?)`,
-                    [uuidv4(), userId, userShareCents, occurredAtIso, data.account_id, data.category_id || null, myNote, nowIso]
-                  );
-                }
-              } else if (existingUserTx) {
-                await assertPostingCanDetach(tx, userId, existingUserTx.id);
-                await tx.execute('DELETE FROM transactions WHERE id=?', [existingUserTx.id]);
-              }
-
-              // Clean up any removed friends
-              const keptDebtIds = new Set(friendSplits.map(f => f.debtId).filter(Boolean));
-              for (const sib of existingSiblings) {
-                if (sib.debt_id && !keptDebtIds.has(sib.debt_id)) {
-                  if (await tx.getOptional('SELECT id FROM transactions WHERE debt_id=? AND type=\'income\' LIMIT 1', [sib.debt_id])) {
-                    throw new Error('Keep friends with recorded repayments in the split.');
-                  }
-                  await assertPostingCanDetach(tx, userId, sib.id);
-                  await keepLegacyDebt(sib.debt_id);
-                  await tx.execute('DELETE FROM transactions WHERE id=?', [sib.id]);
-                  await tx.execute('DELETE FROM debts WHERE id=?', [sib.debt_id]);
-                }
-              }
-
-              // Update kept friends or insert new ones
-              for (const f of friendSplits) {
-                const fAmountCents = parseMinorUnits(f.amount)!;
-                const fName = f.name.trim();
-                const fNote = writeNote(`${rawCleanNote} (${fName})`, splitFields);
-
-                if (f.debtId && f.txId) {
-                  const existingDebt = await tx.getOptional<any>(
-                    'SELECT original_amount_cents, balance_remaining_cents FROM debts WHERE id = ?',
-                    [f.debtId]
-                  );
-                  const repaidCents = existingDebt ? Math.max(0, existingDebt.original_amount_cents - existingDebt.balance_remaining_cents) : 0;
-                  if (fAmountCents < repaidCents) throw new Error('A friend’s share cannot be less than the amount already repaid.');
-                  const newBalanceCents = fAmountCents - repaidCents;
-                  await tx.execute(
-                    `UPDATE debts SET borrower_name=?, original_amount_cents=?, balance_remaining_cents=? WHERE id=?`,
-                    [fName, fAmountCents, newBalanceCents, f.debtId]
-                  );
-                  await tx.execute(
-                    `UPDATE transactions SET amount_cents=?, account_id=?, note=?, occurred_at=? WHERE id=?`,
-                    [fAmountCents, data.account_id, fNote, occurredAtIso, f.txId]
-                  );
-                } else {
-                  const newDebtId = uuidv4();
-                  await tx.execute(
-                    `INSERT INTO debts (id, user_id, borrower_name, original_amount_cents, balance_remaining_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-                    [newDebtId, userId, fName, fAmountCents, fAmountCents, occurredAtIso]
-                  );
-                  await tx.execute(
-                    `INSERT INTO transactions (id, user_id, amount_cents, type, occurred_at, account_id, category_id, debt_id, note, created_at) VALUES (?, ?, ?, 'expense', ?, ?, NULL, ?, ?, ?)`,
-                    [uuidv4(), userId, fAmountCents, occurredAtIso, data.account_id, newDebtId, fNote, nowIso]
-                  );
-                }
-              }
-            } else if (editingTransactionId && !existingGroupId) {
-              // Converting existing single transaction into a split
-              if (editingTx?.debt_id) {
-                if (await tx.getOptional("SELECT id FROM transactions WHERE debt_id=? AND type='income' LIMIT 1", [editingTx.debt_id])) throw new Error('Keep the original loan when it has repayments.');
-                await keepLegacyDebt(editingTx.debt_id);
-                await tx.execute('UPDATE transactions SET debt_id = NULL WHERE id = ?', [editingTransactionId]);
-                await tx.execute('DELETE FROM debts WHERE id = ?', [editingTx.debt_id]);
-              }
-
-              if (userShareCents > 0) {
-                await tx.execute(
-                  `UPDATE transactions SET amount_cents=?, account_id=?, category_id=?, debt_id=NULL, note=?, occurred_at=? WHERE id=?`,
-                  [userShareCents, data.account_id, data.category_id || null, myNote, occurredAtIso, editingTransactionId]
-                );
-              } else {
-                await assertPostingCanDetach(tx, userId, editingTransactionId);
-                await tx.execute('DELETE FROM transactions WHERE id=?', [editingTransactionId]);
-              }
-
-              for (const f of friendSplits) {
-                const fAmountCents = parseMinorUnits(f.amount)!;
-                const fName = f.name.trim();
-                const fDebtId = uuidv4();
-                await tx.execute(
-                  `INSERT INTO debts (id, user_id, borrower_name, original_amount_cents, balance_remaining_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-                  [fDebtId, userId, fName, fAmountCents, fAmountCents, occurredAtIso]
-                );
-                await tx.execute(
-                  `INSERT INTO transactions (id, user_id, amount_cents, type, occurred_at, account_id, category_id, debt_id, note, created_at) VALUES (?, ?, ?, 'expense', ?, ?, NULL, ?, ?, ?)`,
-                  [uuidv4(), userId, fAmountCents, occurredAtIso, data.account_id, fDebtId, writeNote(`${rawCleanNote} (${fName})`, splitFields), nowIso]
-                );
-              }
-            } else {
-              // Creating a brand new split
-              if (userShareCents > 0) {
-                await tx.execute(
-                  `INSERT INTO transactions (id, user_id, amount_cents, type, occurred_at, account_id, category_id, debt_id, note, created_at) VALUES (?, ?, ?, 'expense', ?, ?, ?, NULL, ?, ?)`,
-                  [uuidv4(), userId, userShareCents, occurredAtIso, data.account_id, data.category_id || null, myNote, nowIso]
-                );
-              }
-
-              for (const f of friendSplits) {
-                const fAmountCents = parseMinorUnits(f.amount)!;
-                const fName = f.name.trim();
-                const fDebtId = uuidv4();
-                await tx.execute(
-                  `INSERT INTO debts (id, user_id, borrower_name, original_amount_cents, balance_remaining_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-                  [fDebtId, userId, fName, fAmountCents, fAmountCents, occurredAtIso]
-                );
-                await tx.execute(
-                  `INSERT INTO transactions (id, user_id, amount_cents, type, occurred_at, account_id, category_id, debt_id, note, created_at) VALUES (?, ?, ?, 'expense', ?, ?, NULL, ?, ?, ?)`,
-                  [uuidv4(), userId, fAmountCents, occurredAtIso, data.account_id, fDebtId, writeNote(`${rawCleanNote} (${fName})`, splitFields), nowIso]
-                );
-              }
-            }
-
-            return;
-          }
-
           let debt_id = null;
 
           const borrower = data.borrower_name?.trim();
@@ -709,8 +520,10 @@ export default function AddExpenseModal({
               debt_id = uuidv4();
               await tx.execute(
                 `INSERT INTO debts (id, user_id, borrower_name, original_amount_cents, balance_remaining_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-                [debt_id, userId, data.borrower_name, amount_cents, amount_cents, new Date().toISOString()],
+                [debt_id, userId, lenderOrBorrower?.name ?? data.borrower_name, amount_cents, data.type === 'income' ? -amount_cents : amount_cents, new Date().toISOString()],
               );
+              if (lenderOrBorrower) await tx.execute('INSERT INTO friend_legacy_links (id,user_id,friend_id,debt_id) VALUES (?,?,?,?)',
+                [uuidv4(), userId, lenderOrBorrower.id, debt_id]);
             }
             await tx.execute(
               `INSERT INTO transactions (id, user_id, amount_cents, type, occurred_at, account_id, category_id, debt_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -725,7 +538,7 @@ export default function AddExpenseModal({
       resetToNew();
       onOpenChange(false);
     } catch (error) {
-      alert(error instanceof Error && error.constructor === Error ? error.message : 'Could not save transaction.');
+      setFormError(error instanceof Error ? error.message : 'Could not save transaction.');
     } finally {
       submitting.current = false;
     }
@@ -850,7 +663,7 @@ export default function AddExpenseModal({
                   key={m}
                   type="button"
                   aria-pressed={mode === m}
-                  onClick={() => { setMode(m); if (isSplit) resetSplitState(); }}
+                  onClick={() => { setMode(m); if (isSplit) resetSplitState(); if (m !== 'expense') setIsSplitWithOthers(false); setValue('is_loan', false); }}
                   className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 rounded-xl cursor-pointer text-sm font-semibold transition-all ${
                     mode === m
                       ? m === 'expense' ? 'bg-p-rose-dim text-p-rose'
@@ -1110,7 +923,7 @@ export default function AddExpenseModal({
                     <Plus size={14} /> Add Account
                   </button>
                 </div>
-              ) : (
+              ) : (!isSplitWithOthers || friendsDraft.payer === SELF || !friendsDraft.payer ? (
                 /* Single account picker */
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="tx-account" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Account</label>
@@ -1126,10 +939,10 @@ export default function AddExpenseModal({
                   </select>
                   {errors.account_id && <span id="tx-account-error" className="text-xs text-p-rose">{errors.account_id.message?.toString()}</span>}
                 </div>
-              )}
+              ) : null)}
 
               {/* Split toggle — only available when creating a new expense */}
-              {!editingTransactionId && mode === 'expense' && (
+              {!editingTransactionId && !isSplitWithOthers && mode === 'expense' && (
                 <div
                   onClick={toggleSplit}
                   className="expense-form-toggle flex items-center gap-3 cursor-pointer"
@@ -1194,150 +1007,20 @@ export default function AddExpenseModal({
                 <input id="tx-date" type="date" className="p-input" {...register('occurred_at')} />
               </div>
 
-              {/* ── SPLIT WITH OTHERS ── */}
-              {!isSplit && (
-                <div className="flex flex-col gap-3 rounded-2xl bg-p-surface border border-p-outline p-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-full bg-p-primary-dim border border-p-primary-border flex items-center justify-center text-p-primary">
-                        <Users size={16} />
-                      </div>
-                      <div>
-                        <span className="text-sm font-semibold text-p-text block leading-tight">Split with others</span>
-                        <span className="text-xs text-p-text-dim">I paid for others & they will pay me back</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isSplitWithOthers) {
-                          setIsSplitWithOthers(true);
-                          setValue('is_loan', false);
-                          if (friendSplits.length === 0) {
-                            setFriendSplits([{ id: uuidv4(), name: '', amount: '' }]);
-                          }
-                        } else {
-                          setIsSplitWithOthers(false);
-                        }
-                      }}
-                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer ${
-                        isSplitWithOthers ? 'bg-p-primary' : 'bg-white/10'
-                      }`}
-                    >
-                      <div
-                        className={`w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
-                          isSplitWithOthers ? 'translate-x-6 !bg-[#1e1040]' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {isSplitWithOthers && (
-                    <div className="flex flex-col gap-3 pt-3 border-t border-p-outline">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">
-                          People who owe you
-                        </span>
-                        {(watchedAmount || 0) > 0 && friendSplits.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleDivideEqually}
-                            className="flex items-center gap-1 text-xs text-p-primary font-semibold hover:brightness-110 transition-all cursor-pointer"
-                          >
-                            <Calculator size={13} />
-                            Split equally ({friendSplits.length + 1} ways)
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Friends list */}
-                      <div className="flex flex-col gap-2">
-                        {friendSplits.map((friend, idx) => (
-                          <div key={friend.id} className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              placeholder={`Person ${idx + 1} name…`}
-                              value={friend.name}
-                              onChange={e => updateFriendSplit(friend.id, 'name', e.target.value)}
-                              className="p-input flex-1 text-sm py-2.5"
-                            />
-                            <div className="expense-split-input flex items-center bg-p-bg border border-p-outline flex-shrink-0">
-                              <span className="text-sm font-medium text-p-text-dim mr-1.5 select-none shrink-0">
-                                {currency}
-                              </span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                placeholder="0.00"
-                                value={friend.amount}
-                                onChange={e => updateFriendSplit(friend.id, 'amount', e.target.value)}
-                                className="w-full bg-transparent text-sm text-p-text placeholder-p-text-dim outline-none mono-num p-0 border-none min-w-0"
-                              />
-                            </div>
-                            {friendSplits.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => removeFriendSplit(friend.id)}
-                                className="phase-icon-button text-p-rose"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Add person */}
-                      <button
-                        type="button"
-                        onClick={addFriendSplit}
-                        className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl border border-dashed border-p-outline text-xs font-medium text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all cursor-pointer"
-                      >
-                        <Plus size={13} /> Add another person
-                      </button>
-
-                      {/* Summary card */}
-                      <div className="rounded-xl bg-p-bg p-3 border border-p-outline flex flex-col gap-2 text-xs">
-                        <div className="flex justify-between items-center text-p-text-sub">
-                          <span>Total bill:</span>
-                          <span className="mono-num font-semibold text-p-text">
-                            {formatCurrency(Math.round((watchedAmount || 0) * 100), currency)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between items-center text-p-text-sub">
-                          <span>Others owe ({friendSplits.length}):</span>
-                          <span className="mono-num font-semibold text-amber-400">
-                            {formatCurrency(Math.round(friendSplitsTotal * 100), currency)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between items-center pt-2 border-t border-p-outline font-bold">
-                          <span className="text-p-text">Your personal share:</span>
-                          <span className={`mono-num text-sm ${userShare < 0 ? 'text-p-rose' : 'text-p-primary'}`}>
-                            {formatCurrency(Math.round(userShare * 100), currency)}
-                          </span>
-                        </div>
-
-                        {userShare < 0 ? (
-                          <p className="text-p-rose font-medium text-[11px] mt-1">
-                            ⚠️ Sum of portions exceeds the total by {formatCurrency(Math.abs(Math.round(userShare * 100)), currency)}
-                          </p>
-                        ) : userShare === 0 ? (
-                          <p className="text-p-text-dim text-[11px] mt-0.5">
-                            Entire bill is covered by others (100% lent).
-                          </p>
-                        ) : (
-                          <p className="text-p-mint text-[11px] mt-0.5">
-                            ✓ Only {formatCurrency(Math.round(userShare * 100), currency)} will count against your budget.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
+              {!isSplit && mode === 'expense' && (!editingTx?.debt_id || editBillId) && (
+                <div className="split-fields phase-card">
+                  <label className="split-toggle"><Users size={18} aria-hidden="true" />
+                    <input type="checkbox" checked={isSplitWithOthers} onChange={event => {
+                      setIsSplitWithOthers(event.target.checked);
+                      setValue('is_loan', false);
+                    }} /> Split with Friends
+                  </label>
+                  {isSplitWithOthers && <SplitFields owner={owner} amount={parseMinorUnits(String(watchedAmount))}
+                    draft={friendsDraft} change={setFriendsDraft} currency={currency} />}
                 </div>
               )}
-
               {/* Loan toggle — hidden when splitting */}
-              {!isSplit && !isSplitWithOthers && (
+              {!isSplit && !isSplitWithOthers && !editBillId && (
                 <div 
                   onClick={() => setValue('is_loan', !isLoan)}
                   className="expense-form-toggle flex items-center gap-3 cursor-pointer"
@@ -1345,14 +1028,14 @@ export default function AddExpenseModal({
                   <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${isLoan ? 'bg-p-primary border-p-primary' : 'border-p-outline bg-p-bg'}`}>
                     {isLoan && <span className="expense-checkmark text-xs font-bold">✓</span>}
                   </div>
-                  <span className="text-sm text-p-text-sub">This is a loan / I'll be paid back</span>
+                  <span className="text-sm text-p-text-sub">{mode === 'income' ? 'This is money I borrowed' : 'This is a loan / I’ll be paid back'}</span>
                 </div>
               )}
 
               {isLoan && !isSplit && !isSplitWithOthers && (
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Borrower Name</label>
-                  <input type="text" placeholder="Who did you lend to?" className="p-input" {...register('borrower_name')} />
+                  <label htmlFor="tx-loan-friend" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">{mode === 'income' ? 'Lender Name' : 'Borrower Name'}</label>
+                  <input id="tx-loan-friend" type="text" placeholder={mode === 'income' ? 'Who lent you the money?' : 'Who did you lend to?'} className="p-input" {...register('borrower_name')} />
                   {errors.borrower_name && <span className="text-xs text-p-rose">{errors.borrower_name.message?.toString()}</span>}
                 </div>
               )}
@@ -1360,6 +1043,7 @@ export default function AddExpenseModal({
               {scannedReceipt && !editingTransactionId && !isLoan && !isSplit && !isSplitWithOthers && <label className="block text-sm">
                 <input type="checkbox" checked={keepReceipt} onChange={e => setKeepReceipt(e.target.checked)} /> Keep scanned receipt on this device
               </label>}
+              {formError && <p role="alert" className="phase-negative">{formError}</p>}
               {/* Actions */}
               <div className="flex gap-3 mt-2 expense-form-actions">
                 {/* OCR button — hidden when in split mode since the camera icon would clutter the layout */}
@@ -1389,7 +1073,7 @@ export default function AddExpenseModal({
                 ) : (
                   <button
                     type="submit"
-                    disabled={isSubmitting || (isSplitWithOthers && userShare < 0)}
+                    disabled={isSubmitting || (!!editingTransactionId && !editingTx) || (!!editBillId && !friendsDraft.original)}
                     className="p-btn-primary flex-1"
                   >
                     {isSubmitting

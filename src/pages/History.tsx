@@ -7,7 +7,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
-import { bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, type HistoryRow, type LogicalPosting } from '../lib/transactions';
+import { bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, withSmsBadge, type HistoryRow, type LogicalPosting } from '../lib/transactions';
 import { localDate, parseMinorUnits, PERSONAL_INCOME, PERSONAL_SPEND, readNote, SIGNED_SPEND } from '../lib/ledger';
 import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { useUIStore } from '../stores/useUIStore';
@@ -16,6 +16,9 @@ import { formatCurrency } from '../lib/utils';
 import { PostingRow } from '../components/PhaseUI';
 import TransactionDetail from '../components/TransactionDetail';
 import TrashPanel from '../components/TrashPanel';
+import { sharedActivity } from '../lib/planning/store';
+import { useSmsPostingIds } from '../lib/upi/inbox';
+import { outstandingByBill } from '../lib/splitObligations';
 
 const noFilters = {
   note: '', min: '', max: '', account: '', category: '', friend: '', tag: '', from: '',
@@ -24,6 +27,8 @@ const noFilters = {
 type Filters = typeof noFilters;
 const groupFilters = ['Transfer', 'Payment split', 'Shared expense', 'Single'];
 const types = ['Expense', 'Income', 'Transfer', 'Settlement', 'Refund', 'Shared expense', 'Loan', 'Write-off', 'Adjustment'];
+const quickTypes = [['', 'All'], ['Expense', 'Expenses'], ['Income', 'Income'], ['Shared expense', 'Split'],
+  ['Transfer', 'Transfers'], ['Loan', 'Loans'], ['Settlement', 'Settlements'], ['SMS', 'SMS Imported']];
 const statementTypes = ['Unresolved', 'Reimbursement', 'Reversal', 'Savings movement', 'Investment movement',
   'Money lent', 'Money borrowed', 'Loan repayment', 'Verification', 'Gift'];
 const PAGE_SIZE = 35;
@@ -36,11 +41,22 @@ function readFilters(owner: string): Filters {
 }
 
 async function loadHistory(owner: string) {
-  const rows = await powerSync.getAll<HistoryRow>(postingSelect.replace('SELECT t.*,',
+  return powerSync.readTransaction(async tx => {
+    const rows = await tx.getAll<HistoryRow>(postingSelect.replace('SELECT t.*,',
     `SELECT t.*, CASE WHEN ${PERSONAL_SPEND} THEN ${SIGNED_SPEND} ELSE 0 END AS personal_spend,
     CASE WHEN ${PERSONAL_INCOME} THEN t.amount_cents ELSE 0 END AS personal_income,`) +
     ' WHERE t.user_id=? AND julianday(t.occurred_at) IS NOT NULL ORDER BY julianday(t.occurred_at) DESC,t.id', [owner]);
-  return groupPostings(rows);
+    const entries = await sharedActivity(tx, owner);
+    const friends = new Map((await tx.getAll<{id: string; name: string}>('SELECT id,name FROM friends WHERE user_id=?', [owner]))
+      .map(row => [row.id, row.name]));
+    const people = new Map(entries.map(row => [row.id, [...new Set([...row.entry.paid, ...row.entry.shares].map(part => friends.get(part.person)).filter(Boolean))].join(' ')]));
+    for (const row of rows) {
+      const fields = readNote(row.note).fields;
+      const id = fields['shared-personal']?.[0] ?? fields['shared-cash']?.[0] ?? fields['shared-settlement']?.[0];
+      if (id && people.has(id)) row.friend = people.get(id);
+    }
+    return groupPostings(rows, new Map(entries.map(row => [row.id, row.entry])), outstandingByBill(entries));
+  });
 }
 
 function compareText(haystack: string | undefined | null, needle: string) {
@@ -52,7 +68,10 @@ function matches(group: LogicalPosting, filters: Filters) {
   const minimum = filters.min ? parseMinorUnits(filters.min) : 0;
   const maximum = filters.max ? parseMinorUnits(filters.max) : Infinity;
   if (minimum === null || maximum === null || group.amount < minimum || group.amount > maximum) return false;
-  if (filters.type && group.type !== filters.type) return false;
+  if (filters.type && (filters.type === 'SMS' ? !group.badges.includes('SMS') :
+    filters.type === 'Expense' ? !['Expense', 'Shared expense'].includes(group.type) :
+    filters.type === 'Loan' ? !['Loan', 'Money lent', 'Money borrowed'].includes(group.type) :
+    filters.type === 'Settlement' ? !['Settlement', 'Loan repayment'].includes(group.type) : group.type !== filters.type)) return false;
   if (filters.from && day < filters.from || filters.to && day > filters.to) return false;
   const kind = group.id.startsWith('payment:') ? 'Payment split' : group.id.startsWith('shared:') || group.id.startsWith('planning:') ? 'Shared expense'
     : group.type === 'Transfer' ? 'Transfer' : 'Single';
@@ -102,6 +121,7 @@ export default function History() {
   const { data: accounts = [] } = useAccounts(true);
   const { data: categories = [] } = useCategories();
   const history = useQuery({ queryKey: ['transactions', 'history', owner], queryFn: () => loadHistory(owner) });
+  const { data: smsPostingIds } = useSmsPostingIds();
   const client = useQueryClient();
 
   function update(next: Filters) {
@@ -132,11 +152,12 @@ export default function History() {
   }
 
   const sorted = useMemo(() => {
-    const filtered = (history.data ?? []).filter(group => matches(group, masked ? { ...filters, min: '', max: '' } : filters));
+    const filtered = (history.data ?? []).map(group => withSmsBadge(group, smsPostingIds))
+      .filter(group => matches(group, masked ? { ...filters, min: '', max: '' } : filters));
     if (!masked && filters.sort === 'largest') return filtered.sort((a, b) => b.amount - a.amount);
     if (!masked && filters.sort === 'smallest') return filtered.sort((a, b) => a.amount - b.amount);
     return filters.sort === 'oldest' ? filtered.reverse() : filtered;
-  }, [history.data, filters, masked]);
+  }, [history.data, filters, masked, smsPostingIds]);
   const totals = new Map<string, LogicalPosting[]>();
   for (const group of sorted) {
     const key = localDate(new Date(group.representative.occurred_at));
@@ -200,6 +221,10 @@ export default function History() {
             onClick={() => setFiltersOpen(open => !open)}><SlidersHorizontal size={17} aria-hidden="true" /> Filters</button>
         </div>
         <DateRangePicker value={period} onChange={changePeriod} />
+        <div className="split-filters" role="group" aria-label="Transaction types">
+          {quickTypes.map(([value, label]) => <button type="button" className="phase-chip" key={value} aria-pressed={filters.type === value}
+            onClick={() => update({ ...filters, type: value })}>{label}</button>)}
+        </div>
         <div className="history-filters" id="history-filters" hidden={!filtersOpen}>
           <div className="phase-form-grid">
             {select('sort', 'Sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ...(!masked ? [['largest', 'Largest'], ['smallest', 'Smallest']] as Array<[string, string]> : [])])}
@@ -207,7 +232,7 @@ export default function History() {
             {input('from', 'From date', 'date')}{input('to', 'Through date', 'date')}
             {select('category', 'Category', [['', 'Any category'], ...categories.map(row => [row.id, row.name] as [string, string])])}
             {select('account', 'Account', [['', 'Any account'], ...accounts.map(row => [row.id, row.name] as [string, string])])}
-            {select('type', 'Type', [['', 'Any type'], ...(statementImportEnabled ? [...types, ...statementTypes] : types)
+            {select('type', 'Type', [['', 'Any type'], ...(statementImportEnabled ? [...types, ...statementTypes, 'SMS'] : [...types, 'SMS'])
               .map(type => [type, type] as [string, string])])}
             {select('group', 'Group', [['', 'Any group'], ...groupFilters.map(type => [type, type] as [string, string])])}
             {input('friend', 'Friend')}{input('tag', 'Tag')}{input('method', 'Payment method')}

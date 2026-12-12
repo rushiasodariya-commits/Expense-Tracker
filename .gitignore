@@ -45,6 +45,7 @@ android-artifacts/
 coverage/
 test-results/
 playwright-report/
+.playwright/
 *.csv
 *.tsv
 *.xlsx

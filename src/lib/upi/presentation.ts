@@ -1,52 +1,41 @@
-import { useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { nativeAndroid, smsSync } from '../native';
 import { useOwnerStore } from '../ownerPreferences';
-import { captureAvailable, useCaptureState, useInbox, useQueuedPayments } from './inbox';
+import { useCaptureState, useInbox, useQueuedPayments } from './inbox';
 import { needsAttention } from './model';
+
+export const smsStatusKey = ['sms-sync'] as const;
+
+export function useSmsStatus() {
+  const owner = useOwnerStore(state => state.owner);
+  return useQuery({
+    queryKey: [...smsStatusKey, owner], enabled: nativeAndroid && !!owner,
+    queryFn: () => smsSync.status({ owner }), refetchOnWindowFocus: 'always', refetchInterval: 15_000,
+  });
+}
 
 export function useInboxSummary() {
   const inbox = useInbox();
   const queue = useQueuedPayments();
   const synced = inbox.data ?? [];
   const local = (queue.data ?? []).filter(row => row.status !== 'failed' && row.status !== 'cancelled');
-  const count = synced.length + local.length;
-  const attention = synced.filter(row => needsAttention(row)).length + local.length;
-  return { inbox, synced, local, count, attention, queued: queue.data ?? [] };
+  return { inbox, synced, local, count: synced.length + local.length,
+    attention: synced.filter(row => needsAttention(row)).length + local.length, queued: queue.data ?? [] };
 }
 
 export function useTrackingStatus() {
   const tracking = useCaptureState();
-  const owner = useOwnerStore(state => state.owner);
-  const state = tracking.data;
-  const permissionKey = 'expense-notification-access-seen-' + owner;
-  let previouslyGranted = false;
-  try { previouslyGranted = sessionStorage.getItem(permissionKey) === 'yes'; } catch { /* Storage is optional. */ }
-  useEffect(() => {
-    if (!state?.permission) return;
-    try { sessionStorage.setItem(permissionKey, 'yes'); } catch { /* Storage is optional. */ }
-  }, [permissionKey, state?.permission]);
-
-  let status = { label: 'Checking tracking…', description: 'Checking Android notification access.', active: false };
-  if (!captureAvailable) {
-    status = { label: 'Tracking unavailable on this device', description: 'Set up tracking in the Android app. Synced payments can be reviewed here.', active: false };
-  } else if (tracking.isError) {
-    status = { label: 'Tracking status unavailable', description: 'Refresh the status to check the Android listener.', active: false };
-  } else if (state) {
-    if (!state.permission) {
-      const revoked = previouslyGranted || state.lastNotification?.reason === 'access_revoked';
-      status = { label: revoked ? 'Notification access revoked' : 'Notification access required', description: 'Allow Expense Tracker in Android notification access to detect payments here.', active: false };
-    } else if (!state.enabled) {
-      status = { label: 'Tracking paused', description: 'Android access is granted. Turn on tracking when you are ready.', active: false };
-    } else if (state.storageProblem) {
-      status = { label: 'Device storage needs attention', description: 'The device queue may be unavailable. Check Advanced settings.', active: false };
-    } else if (!state.signedIn) {
-      status = { label: 'Tracking paused', description: 'Open Expense Tracker online to refresh your sign-in.', active: false };
-    } else if (!state.connected) {
-      status = { label: 'Listener disconnected', description: 'Android access is granted. Refresh to check whether the listener has reconnected.', active: false };
-    } else if ((!state.sources.length && !(state.bankSms && state.bankSmsApp)) || (!state.incoming && !state.outgoing)) {
-      status = { label: 'Tracking needs setup', description: 'Choose an available payment source and at least one payment direction.', active: false };
-    } else {
-      status = { label: 'Tracking active', description: 'Listening for selected payments on this device.', active: true };
-    }
-  }
-  return { tracking, status };
+  const sms = useSmsStatus();
+  const status = !nativeAndroid
+    ? { label: 'Available on Android', description: 'The Android app reads your SMS. Review synced transactions here.', active: false }
+    : sms.isError
+      ? { label: 'Status unavailable', description: 'Reopen the app to check SMS synchronization.', active: false }
+      : !sms.data
+        ? { label: 'Checking SMS access…', description: 'Checking Android SMS permission.', active: false }
+        : !sms.data.permission
+          ? { label: 'SMS permission required', description: 'Grant SMS access in the Android app to synchronize bank alerts.', active: false }
+          : sms.data.enabled
+            ? { label: 'Automatic sync on', description: 'Android schedules background scans about every 15 minutes when conditions allow.', active: true }
+            : { label: 'Automatic sync off', description: 'You can run a scan or preview older messages at any time.', active: false };
+  return { tracking, sms, status };
 }

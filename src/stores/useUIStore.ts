@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { uiSettingsKey } from '../lib/owner';
 import type { ExpenseDraft } from '../lib/ownerPreferences';
-type AdvancedDraft = ExpenseDraft & { type?: 'expense' | 'income' | 'transfer'; toAccount?: string };
+type AdvancedDraft = Partial<ExpenseDraft> & Pick<ExpenseDraft, 'id'> & { type?: 'expense' | 'income' | 'transfer'; toAccount?: string; openSplit?: boolean };
 
 interface UIState {
   quickRequest: Partial<ExpenseDraft> | null;

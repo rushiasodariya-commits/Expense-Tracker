@@ -187,7 +187,7 @@ function DebtCard({ debt }: { debt: any }) {
 
 // ── Main exported section ───────────────────────────────────────────────────
 
-export default function LoansSection() {
+export default function LoansSection({ onOpen }: { onOpen?: (debt: string) => void }) {
   const { data: debts, isLoading } = useDebts();
   const { currency } = useUIStore();
   useOwnerPreferences();
@@ -195,16 +195,21 @@ export default function LoansSection() {
 
   if (isLoading) return null;
 
-  const outstanding = debts?.filter((d: any) => !d.settled_at && d.balance_remaining_cents > 0) ?? [];
-  const settled = debts?.filter((d: any) => !!d.settled_at) ?? [];
+  const outstanding = debts?.filter((d: any) => d.direction > 0 && !d.settled_at && d.balance_remaining_cents > 0) ?? [];
+  const settled = debts?.filter((d: any) => d.direction > 0 && !!d.settled_at) ?? [];
+  const incoming = debts?.filter((d: any) => d.direction < 0) ?? [];
 
   // Hide the entire section when there are no debts at all
-  if (outstanding.length === 0 && settled.length === 0) return null;
+  if (!outstanding.length && !settled.length && !incoming.length) return null;
 
   const totalOutstanding = outstanding.reduce((s: number, d: any) => s + d.balance_remaining_cents, 0);
 
-  return (
-    <div className="loans-panel p-card">
+  return (<>
+    {!!incoming.length && <details className="phase-card"><summary>Loans In</summary>
+      {incoming.map(debt => <button type="button" key={debt.id} className="split-history-row" onClick={() => onOpen?.(debt.id)}>
+        <span>{debt.borrower_name}</span><span>{debt.settled_at ? 'Settled' : formatCurrency(Math.abs(debt.balance_remaining_cents), currency)}</span>
+      </button>)}</details>}
+    {!!(outstanding.length || settled.length) && <div className="loans-panel p-card">
       {/* Section header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
@@ -247,6 +252,6 @@ export default function LoansSection() {
           ))}
         </div>
       )}
-    </div>
-  );
+    </div>}
+  </>);
 }

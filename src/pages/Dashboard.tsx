@@ -12,11 +12,11 @@ import { useFriends, useRecentGroups } from '../lib/hooks/useLedger';
 import SyncStatusBadge from '../components/core/SyncStatusBadge';
 import { lazy, Suspense, useState } from 'react';
 import TransactionDetail from '../components/TransactionDetail';
-import type { LogicalPosting } from '../lib/transactions';
+import { withSmsBadge, type LogicalPosting } from '../lib/transactions';
 import { useQuery } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
 import { statementImportEnabled } from '../lib/statements/availability';
-import { inboxAvailable } from '../lib/upi/inbox';
+import { inboxAvailable, useSmsPostingIds } from '../lib/upi/inbox';
 import { useInboxSummary } from '../lib/upi/presentation';
 
 const FinancialInsights = lazy(() => import('../components/FinancialInsights'));
@@ -55,6 +55,7 @@ export default function Dashboard() {
   const budgets = useBudgets();
   const categories = useCategories();
   const recent = useRecentGroups();
+  const { data: smsPostingIds } = useSmsPostingIds();
   const balance = useTotalLiquid();
   const month = useMonthlyCashflow();
   const friends = useFriends();
@@ -117,15 +118,16 @@ export default function Dashboard() {
           <BudgetCard id={primary?.id ?? null} title={now.toLocaleDateString('en-GB', { timeZone: ledgerTimezone, month: 'long' }) + ' budget'} />
           <section className="phase-two phase-friend-cards" aria-label="Friends balances">
             {[true, false].map(receivable => {
-              const people = friends.data?.filter(friend => receivable ? friend.outstanding > 0 : friend.outstanding < 0);
+              const people = friends.data?.filter(friend => receivable ? friend.receivable > 0 : friend.payable > 0);
               const Icon = receivable ? ArrowDownLeft : ArrowUpRight;
               const tone = receivable ? 'phase-positive' : 'phase-negative';
               return <Link key={String(receivable)} to={`/friends?side=${receivable ? 'receivable' : 'payable'}`} className="phase-card">
                 <div className="phase-friend-label phase-muted"><Icon size={15} className={tone} aria-hidden="true" />{receivable ? 'Friends owe you' : 'You owe friends'}</div>
-                <p className={`phase-money ${tone}`}>{amount(people?.reduce((sum, friend) => sum + Math.abs(friend.outstanding), 0))}</p>
+                <p className={`phase-money ${tone}`}>{amount(people?.reduce((sum, friend) => sum + (receivable ? friend.receivable : friend.payable), 0))}</p>
                 <p className="phase-muted">{people ? `${people.length} ${people.length === 1 ? 'friend' : 'friends'}` : friends.isError ? 'Could not load' : 'Loading…'}</p>
               </Link>;
             })}
+            <Link className="phase-card split-net" to="/friends"><p className="phase-muted">Net outstanding</p><p className="phase-money">{amount(friends.data?.reduce((sum, friend) => sum + friend.outstanding, 0))}</p></Link>
           </section>
         </div>
         <div className="home-activity">
@@ -148,7 +150,10 @@ export default function Dashboard() {
             <div className="phase-between"><h2>Recent transactions</h2><Link className="phase-link" to="/history">View all</Link></div>
             {recent.isPending ? <p className="phase-muted">Loading transactions…</p> : recent.isError ? <p className="phase-muted">Could not load transactions. <button className="phase-link" onClick={() => void recent.refetch()}>Retry</button></p>
               : recent.data.groups.length === 0 ? <div className="workspace-empty"><p>No transactions yet</p><button type="button" className="phase-link" onClick={() => openQuickEntry()}>Add an expense</button></div>
-              : recent.data.groups.slice(0, 3).map(group => <PostingRow key={group.id} group={group} currency={currency} onOpen={() => setDetail(group)} />)}
+              : recent.data.groups.slice(0, 3).map(group => {
+                const posting = withSmsBadge(group, smsPostingIds);
+                return <PostingRow key={group.id} group={posting} currency={currency} onOpen={() => setDetail(posting)} />;
+              })}
           </section>
         </div>
       </div>

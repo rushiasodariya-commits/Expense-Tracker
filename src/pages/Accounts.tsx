@@ -158,11 +158,12 @@ export default function Accounts() {
         </details>
       </Group>
       <Group title="Automation">
-        {inboxAvailable && <>
-          <SettingsRow icon={Bell} title="Automatic Tracking" summary={status.label} to="/accounts/tracking" />
+        {(inboxAvailable || nativeAndroid) &&
+          <SettingsRow icon={Bell} title="SMS Synchronization" summary={status.label}
+            to="/accounts/tracking" />}
+        {inboxAvailable &&
           <SettingsRow icon={Inbox} title="Transaction Inbox" to="/inbox"
-            summary={inbox.isError ? 'Open Inbox to retry sync' : inbox.isPending ? undefined : count + ' pending'} />
-        </>}
+            summary={inbox.isError ? 'Open Inbox to retry sync' : inbox.isPending ? undefined : count + ' pending'} />}
         <SettingsRow icon={Repeat} title="Subscriptions" to="/subscriptions" />
       </Group>
       <Group title="Preferences and data">

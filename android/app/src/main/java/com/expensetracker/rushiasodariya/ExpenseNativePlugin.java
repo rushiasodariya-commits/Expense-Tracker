@@ -2,7 +2,6 @@ package com.expensetracker.rushiasodariya;
 
 import android.content.Intent;
 import android.net.Uri;
-import android.provider.Settings;
 import android.util.Log;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -135,7 +134,9 @@ public final class ExpenseNativePlugin extends Plugin {
 
     @PluginMethod public void bindOwner(PluginCall call) {
         try {
-            store.bind(call.getString("owner"), call.getLong("expiresAt", 0L));
+            String owner = call.getString("owner");
+            SmsSynchronizer.get(getContext()).bind(owner, call.getString("url", ""), call.getString("key", ""));
+            store.bind(owner, call.getLong("expiresAt", 0L));
             call.resolve();
         } catch (Exception ignored) {
             call.reject("The tracking workspace could not be verified");
@@ -144,7 +145,7 @@ public final class ExpenseNativePlugin extends Plugin {
 
     @PluginMethod public void captureState(PluginCall call) {
         try {
-            call.resolve(captureStatus(call.getString("owner")));
+            call.resolve(reviewPreferences(call.getString("owner")));
         } catch (Exception ignored) {
             call.reject("Tracking status is unavailable");
         }
@@ -153,30 +154,11 @@ public final class ExpenseNativePlugin extends Plugin {
     @PluginMethod public void configureCapture(PluginCall call) {
         try {
             String owner = call.getString("owner");
-            store.configure(owner, call.getData());
-            call.resolve(captureStatus(owner));
+            store.setReviewPreferences(owner, call.getData());
+            call.resolve(reviewPreferences(owner));
         } catch (Exception ignored) {
             call.reject("Tracking preferences could not be saved");
         }
-    }
-
-    @PluginMethod public void notificationSettings(PluginCall call) {
-        try {
-            getActivity().startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            call.resolve();
-        } catch (Exception ignored) {
-            call.reject("Open Notification access from Android Settings");
-        }
-    }
-
-    @PluginMethod public void notificationSelfTest(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
-            try {
-                CaptureListenerSelfTest.run(getContext(), status -> call.resolve(new JSObject().put("status", status)));
-            } catch (RuntimeException ignored) {
-                call.reject("The Android notification test could not start");
-            }
-        });
     }
 
     @PluginMethod public void queuedPayments(PluginCall call) {
@@ -206,13 +188,9 @@ public final class ExpenseNativePlugin extends Plugin {
         }
     }
 
-    private JSObject captureStatus(String owner) throws Exception {
+    private JSObject reviewPreferences(String owner) throws Exception {
         JSONObject state = store.state(owner);
-        boolean permission = PaymentNotificationListener.permitted(getContext());
-        String messages = BankSmsNotice.defaultSmsPackage(getContext());
-        state.put("permission", permission).put("connected", permission && PaymentNotificationListener.connected)
-            .put("bankSmsApp", BankSmsNotice.isMessagesPackage(messages) ? messages : JSONObject.NULL)
-            .put("defaultSmsAppDetected", messages != null);
-        return JSObject.fromJSONObject(state);
+        return new JSObject().put("suggestions", state.optBoolean("suggestions", true))
+            .put("accounts", state.optJSONObject("accounts"));
     }
 }

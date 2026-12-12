@@ -3,6 +3,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { Database } from './powersync/schema';
 import { powerSync } from './powersync/db';
 import { isTransfer, localDate, MAX_POSTING, readNote, writeNote } from './ledger';
+import { memberAmount, SELF, type SharedEntry } from './sharedMath';
+import type { outstandingByBill } from './splitObligations';
 
 export type Posting = Database['transactions'] & { user_id: string; type: string; amount_cents: number; occurred_at: string };
 export type HistoryRow = Posting & {
@@ -13,10 +15,14 @@ export type HistoryRow = Posting & {
   has_refund?: number;
   personal_spend?: number;
   personal_income?: number;
+  debt_source?: string;
 };
 
 export const postingSelect = `SELECT t.*, c.name AS category_name, c.icon AS category_icon,
   a.name AS account_name, d.borrower_name AS friend,
+  (SELECT source.id FROM transactions source WHERE d.id IS NOT NULL AND source.user_id=t.user_id AND source.debt_id=d.id
+    ORDER BY CASE WHEN instr(source.note,'[friend-paid:')>0 THEN 0 ELSE 1 END,
+      julianday(source.occurred_at),julianday(source.created_at),source.id LIMIT 1) AS debt_source,
   EXISTS (SELECT 1 FROM transactions refund WHERE refund.user_id=t.user_id AND refund.type='income'
     AND instr(refund.note,'[refund:' || t.id || ']') > 0) AS has_refund
   FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.user_id=t.user_id
@@ -70,7 +76,7 @@ export function groupKey(row: HistoryRow) {
   return split ? 'payment:' + split : 'row:' + row.id;
 }
 
-export function groupPostings(rows: HistoryRow[]) {
+export function groupPostings(rows: HistoryRow[], shared = new Map<string, SharedEntry>(), outstanding?: ReturnType<typeof outstandingByBill>) {
   const groups = new Map<string, HistoryRow[]>();
   for (const row of rows) {
     const key = groupKey(row);
@@ -80,6 +86,7 @@ export function groupPostings(rows: HistoryRow[]) {
   return [...groups].map(([id, legs]) => {
     const transfer = legs.some(row => isTransfer(row.type));
     const planned = id.startsWith('planning:');
+    const entry = shared.get(id.split(':')[1]);
     const personal = planned ? legs.find(row => {
       const note = readNote(row.note).fields;
       return note['shared-personal'] || note['shared-refund'];
@@ -100,20 +107,34 @@ export function groupPostings(rows: HistoryRow[]) {
       : fields['payable-repayment'] ? 'Settlement'
       : fields['friend-paid'] ? 'Shared expense'
       : id.startsWith('shared:') ? 'Shared expense'
-      : representative.debt_id && representative.friend ? (representative.type === 'income' ? 'Settlement' : 'Loan')
+      : representative.debt_id && representative.friend ? (representative.debt_source && representative.debt_source !== representative.id ? 'Settlement' : 'Loan')
       : representative.type === 'income' ? 'Income' : 'Expense');
-    const amount = transfer || planned ? representative.amount_cents : legs.reduce((sum, row) => sum + row.amount_cents, 0);
+    const amount = entry?.amount ?? (transfer || planned ? representative.amount_cents : legs.reduce((sum, row) => sum + row.amount_cents, 0));
     const complete = transfer ? legs.length === 2 : id.startsWith('payment:') ? legs.length > 1 : true;
     const editable = complete && !id.startsWith('planning') && !legs.some(row => {
       const metadata = readNote(row.note).fields;
       return row.friend || row.has_refund || metadata.refund || metadata['write-off'] || metadata.reconcile || metadata.subscription || metadata['saving-transfer'] || metadata['stmt-batch'];
     });
-    return { id, legs, representative, amount, type, editable,
+    const split = type === 'Shared expense';
+    const personalShare = split ? entry ? memberAmount(entry.shares, SELF) : legs.filter(row => !row.debt_id || fields['friend-paid'])
+      .reduce((sum, row) => sum + row.amount_cents, 0) : undefined;
+    const badges = [
+      split ? 'Split' : ['Transfer', 'Loan', 'Settlement'].includes(type) ? type : '',
+      legs.some(row => readNote(row.note).fields['sms-import']) ? 'SMS' : '',
+      fields.subscription ? 'Recurring' : '',
+    ].filter(Boolean);
+    return { id, legs, representative, amount, type, editable, badges, personalShare,
+      outstanding: planned ? outstanding?.get(id.slice('planning:'.length)) : undefined,
       title: (fields['stmt-batch'] && fields['stmt-name']?.[0]) || readNote(representative.note).text || type };
   });
 }
 
 export type LogicalPosting = ReturnType<typeof groupPostings>[number];
+
+export function withSmsBadge(group: LogicalPosting, postingIds?: ReadonlySet<string>) {
+  if (!postingIds || group.badges.includes('SMS') || !group.legs.some(row => postingIds.has(row.id))) return group;
+  return { ...group, badges: [...group.badges, 'SMS'] };
+}
 
 export async function recordFriendPaid(owner: string, input: { id: string; name: string; amount: number; categoryId: string; note: string }) {
   if (!input.name.trim() || !Number.isSafeInteger(input.amount) || input.amount <= 0 || input.amount > MAX_POSTING) throw new Error('Enter a friend and a positive amount.');

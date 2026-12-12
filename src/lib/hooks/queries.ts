@@ -80,11 +80,14 @@ export function useDebts() {
     queryKey: ['debts'],
     queryFn: async () => {
       return powerSync.getAll<any>(
-        `SELECT d.*, t.account_id, t.occurred_at as lent_at, t.note
+        `SELECT d.*, t.account_id, t.occurred_at as lent_at, t.note,
+          CASE WHEN d.balance_remaining_cents<0 OR d.original_amount_cents<0 OR t.type='income' THEN -1 ELSE 1 END AS direction
          FROM debts d
          LEFT JOIN transactions t ON t.id = (SELECT first.id FROM transactions first
-           WHERE first.debt_id = d.id AND first.type = 'expense' AND first.user_id = d.user_id
-           ORDER BY julianday(first.occurred_at), first.id LIMIT 1)
+           WHERE first.debt_id = d.id AND first.user_id = d.user_id
+           ORDER BY julianday(first.occurred_at), julianday(first.created_at), first.id LIMIT 1)
+         WHERE NOT EXISTS (SELECT 1 FROM transactions split WHERE split.user_id=d.user_id AND split.debt_id=d.id
+           AND (instr(split.note,'[split:')>0 OR instr(split.note,'[friend-paid:' || d.id || ']')>0))
          ORDER BY d.settled_at ASC, d.created_at DESC`
       );
     },
