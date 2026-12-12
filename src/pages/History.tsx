@@ -7,7 +7,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
-import { bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, type HistoryRow, type LogicalPosting } from '../lib/transactions';
+import { bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, withSmsBadge, type HistoryRow, type LogicalPosting } from '../lib/transactions';
 import { localDate, parseMinorUnits, PERSONAL_INCOME, PERSONAL_SPEND, readNote, SIGNED_SPEND } from '../lib/ledger';
 import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { useUIStore } from '../stores/useUIStore';
@@ -17,6 +17,8 @@ import { PostingRow } from '../components/PhaseUI';
 import TransactionDetail from '../components/TransactionDetail';
 import TrashPanel from '../components/TrashPanel';
 import { sharedActivity } from '../lib/planning/store';
+import { useSmsPostingIds } from '../lib/upi/inbox';
+import { outstandingByBill } from '../lib/splitObligations';
 
 const noFilters = {
   note: '', min: '', max: '', account: '', category: '', friend: '', tag: '', from: '',
@@ -53,7 +55,7 @@ async function loadHistory(owner: string) {
       const id = fields['shared-personal']?.[0] ?? fields['shared-cash']?.[0] ?? fields['shared-settlement']?.[0];
       if (id && people.has(id)) row.friend = people.get(id);
     }
-    return groupPostings(rows, new Map(entries.map(row => [row.id, row.entry])));
+    return groupPostings(rows, new Map(entries.map(row => [row.id, row.entry])), outstandingByBill(entries));
   });
 }
 
@@ -119,6 +121,7 @@ export default function History() {
   const { data: accounts = [] } = useAccounts(true);
   const { data: categories = [] } = useCategories();
   const history = useQuery({ queryKey: ['transactions', 'history', owner], queryFn: () => loadHistory(owner) });
+  const { data: smsPostingIds } = useSmsPostingIds();
   const client = useQueryClient();
 
   function update(next: Filters) {
@@ -149,11 +152,12 @@ export default function History() {
   }
 
   const sorted = useMemo(() => {
-    const filtered = (history.data ?? []).filter(group => matches(group, masked ? { ...filters, min: '', max: '' } : filters));
+    const filtered = (history.data ?? []).map(group => withSmsBadge(group, smsPostingIds))
+      .filter(group => matches(group, masked ? { ...filters, min: '', max: '' } : filters));
     if (!masked && filters.sort === 'largest') return filtered.sort((a, b) => b.amount - a.amount);
     if (!masked && filters.sort === 'smallest') return filtered.sort((a, b) => a.amount - b.amount);
     return filters.sort === 'oldest' ? filtered.reverse() : filtered;
-  }, [history.data, filters, masked]);
+  }, [history.data, filters, masked, smsPostingIds]);
   const totals = new Map<string, LogicalPosting[]>();
   for (const group of sorted) {
     const key = localDate(new Date(group.representative.occurred_at));

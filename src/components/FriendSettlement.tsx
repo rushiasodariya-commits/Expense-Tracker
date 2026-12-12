@@ -8,6 +8,7 @@ import type { Direction, Obligation } from '../lib/splitObligations';
 import { refreshLedger, type Posting } from '../lib/transactions';
 import { useUIStore } from '../stores/useUIStore';
 import { formatCurrency } from '../lib/utils';
+import { useSmsPostingIds } from '../lib/upi/inbox';
 
 export default function FriendSettlement({ owner, friend, direction, obligations, legacy, onClose }: {
   owner: string; friend: string; direction: Direction; obligations: Obligation[];
@@ -26,12 +27,18 @@ export default function FriendSettlement({ owner, friend, direction, obligations
   const client = useQueryClient();
   const currency = useUIStore(state => state.currency);
   const accounts = useAccounts(true).data ?? [];
+  const { data: smsPostingIds } = useSmsPostingIds(searchImported);
   const imports = useQuery({
-    queryKey: ['transactions', 'settlement-imports', owner, direction],
+    queryKey: ['transactions', 'settlement-imports', owner, direction, Array.from(smsPostingIds ?? []).slice(0, 100)],
     enabled: searchImported,
-    queryFn: async () => (await powerSync.getAll<Posting>(
-      "SELECT * FROM transactions WHERE user_id=? AND type=? AND account_id IS NOT NULL AND debt_id IS NULL AND (instr(note,'[sms-import:')>0 OR instr(note,'[payment-ref:')>0) ORDER BY julianday(occurred_at) DESC LIMIT 100",
-      [owner, direction > 0 ? 'income' : 'expense'])).filter(row => !Object.keys(readNote(row.note).fields).some(key => /^(shared-|stmt-|refund|reconcile|split|payment-split|subscription)/.test(key))),
+    queryFn: async () => {
+      const known = [...(smsPostingIds ?? [])].slice(0, 100);
+      const exact = known.length ? ' OR id IN (' + known.map(() => '?').join(',') + ')' : '';
+      const rows = await powerSync.getAll<Posting>(
+        "SELECT * FROM transactions WHERE user_id=? AND type=? AND account_id IS NOT NULL AND debt_id IS NULL AND (instr(note,'[sms-import:')>0 OR instr(note,'[payment-ref:')>0" +
+        exact + ') ORDER BY julianday(occurred_at) DESC LIMIT 100', [owner, direction > 0 ? 'income' : 'expense', ...known]);
+      return rows.filter(row => !Object.keys(readNote(row.note).fields).some(key => /^(shared-|stmt-|refund|reconcile|split|payment-split|subscription)/.test(key)));
+    },
   });
   const allocations = obligations.flatMap(row => {
     const amount = parseMinorUnits(amounts[row.bill.id] ?? '');
@@ -51,7 +58,8 @@ export default function FriendSettlement({ owner, friend, direction, obligations
     setBusy(true); setError('');
     try {
       if (legacy) await repayLegacyBalance(owner, { id, debt: legacy.id, amount: total, direction, day, account, notes });
-      else await saveSettlement(owner, { id, friend, direction, day, notes, account, allocations, linkedPosting: linked || undefined });
+      else await saveSettlement(owner, { id, friend, direction, day, notes, account, allocations, linkedPosting: linked || undefined,
+        confirmedSms: !!linked && smsPostingIds?.has(linked) });
       await refreshLedger(client);
       onClose();
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not save this repayment.'); }

@@ -133,7 +133,7 @@ export async function deleteSplit(owner: string, id: string) {
 
 export async function saveSettlement(owner: string, input: {
   id: string; friend: string; direction: Direction; day: string; account: string; notes: string;
-  allocations: SettlementAllocation[]; linkedPosting?: string;
+  allocations: SettlementAllocation[]; linkedPosting?: string; confirmedSms?: boolean;
 }) {
   const { id, friend, direction, allocations } = input;
   const amount = allocations.reduce((sum, row) => sum + row.amount, 0);
@@ -158,10 +158,11 @@ export async function saveSettlement(owner: string, input: {
       const note = readNote(row?.note);
       if (!row || row.debt_id || row.type !== (direction > 0 ? 'income' : 'expense') || row.account_id !== input.account ||
         row.amount_cents !== amount || localDate(new Date(row.occurred_at)) !== input.day ||
-        !(note.fields['payment-ref'] || note.fields['sms-import']) || Object.keys(note.fields).some(field => /^(shared-|stmt-|reconcile|refund|split|payment-split|subscription)/.test(field)) ||
+        !(input.confirmedSms || note.fields['payment-ref'] || note.fields['sms-import']) || Object.keys(note.fields).some(field => /^(shared-|stmt-|reconcile|refund|split|payment-split|subscription)/.test(field)) ||
         await tx.getOptional('SELECT id FROM transactions WHERE user_id=? AND instr(note,?)>0', [owner, '[refund:' + row.id + ']'])) {
         throw new Error('Choose an unused imported payment with the same account, date, direction and amount.');
       }
+      if (input.confirmedSms) note.fields['sms-import'] = ['1'];
       await tx.execute('UPDATE transactions SET note=? WHERE user_id=? AND id=?',
         [writeNote(note.text, { ...note.fields, 'shared-settlement': [id] }), owner, row.id]);
     } else {

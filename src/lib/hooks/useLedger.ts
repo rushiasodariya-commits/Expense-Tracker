@@ -4,6 +4,7 @@ import { groupPostings, postingSelect, type HistoryRow } from '../transactions';
 import { readNote } from '../ledger';
 import { friendLedger, sharedActivity } from '../planning/store';
 import { useOwnerStore } from '../ownerPreferences';
+import { outstandingByBill } from '../splitObligations';
 
 const descending = ' ORDER BY julianday(t.occurred_at) DESC, t.id';
 
@@ -13,15 +14,17 @@ export function useRecentGroups() {
     queryKey: ['transactions', 'phase-recent', owner],
     queryFn: () => powerSync.readTransaction(async tx => {
       const recent = await tx.getAll<HistoryRow>(postingSelect + ' WHERE t.user_id=?' + descending + ' LIMIT 100', [owner]);
-      const entries = new Map((await sharedActivity(tx, owner)).map(row => [row.id, row.entry]));
-      const previews = groupPostings(recent, entries);
+      const activity = await sharedActivity(tx, owner);
+      const entries = new Map(activity.map(row => [row.id, row.entry]));
+      const outstanding = outstandingByBill(activity);
+      const previews = groupPostings(recent, entries, outstanding);
       const groups = await Promise.all(previews.slice(0, 3).map(async preview => {
         if (preview.id.startsWith('row:')) return preview;
         const [kind, id] = preview.id.split(':', 2);
         if (kind === 'planning' || kind === 'planning-settlement') {
           const rows = await tx.getAll<HistoryRow>(postingSelect + ' WHERE t.user_id=? AND (instr(t.note,?)>0 OR instr(t.note,?)>0 OR instr(t.note,?)>0 OR instr(t.note,?)>0)' + descending,
             [preview.representative.user_id, ...['shared-personal','shared-cash','shared-refund','shared-settlement'].map(field => '[' + field + ':' + id + ']')]);
-          return groupPostings(rows, entries).find(group => group.id === preview.id) ?? preview;
+          return groupPostings(rows, entries, outstanding).find(group => group.id === preview.id) ?? preview;
         }
         const field = kind === 'shared' ? 'split' : kind === 'payment' ? 'payment-split' : 'transfer';
         const legacy = kind !== 'shared' && !readNote(preview.representative.note).fields[field];

@@ -4,6 +4,7 @@ import type { Database } from './powersync/schema';
 import { powerSync } from './powersync/db';
 import { isTransfer, localDate, MAX_POSTING, readNote, writeNote } from './ledger';
 import { memberAmount, SELF, type SharedEntry } from './sharedMath';
+import type { outstandingByBill } from './splitObligations';
 
 export type Posting = Database['transactions'] & { user_id: string; type: string; amount_cents: number; occurred_at: string };
 export type HistoryRow = Posting & {
@@ -75,7 +76,7 @@ export function groupKey(row: HistoryRow) {
   return split ? 'payment:' + split : 'row:' + row.id;
 }
 
-export function groupPostings(rows: HistoryRow[], shared = new Map<string, SharedEntry>()) {
+export function groupPostings(rows: HistoryRow[], shared = new Map<string, SharedEntry>(), outstanding?: ReturnType<typeof outstandingByBill>) {
   const groups = new Map<string, HistoryRow[]>();
   for (const row of rows) {
     const key = groupKey(row);
@@ -123,11 +124,17 @@ export function groupPostings(rows: HistoryRow[], shared = new Map<string, Share
       fields.subscription ? 'Recurring' : '',
     ].filter(Boolean);
     return { id, legs, representative, amount, type, editable, badges, personalShare,
+      outstanding: planned ? outstanding?.get(id.slice('planning:'.length)) : undefined,
       title: (fields['stmt-batch'] && fields['stmt-name']?.[0]) || readNote(representative.note).text || type };
   });
 }
 
 export type LogicalPosting = ReturnType<typeof groupPostings>[number];
+
+export function withSmsBadge(group: LogicalPosting, postingIds?: ReadonlySet<string>) {
+  if (!postingIds || group.badges.includes('SMS') || !group.legs.some(row => postingIds.has(row.id))) return group;
+  return { ...group, badges: [...group.badges, 'SMS'] };
+}
 
 export async function recordFriendPaid(owner: string, input: { id: string; name: string; amount: number; categoryId: string; note: string }) {
   if (!input.name.trim() || !Number.isSafeInteger(input.amount) || input.amount <= 0 || input.amount > MAX_POSTING) throw new Error('Enter a friend and a positive amount.');

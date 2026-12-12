@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculateShares, SELF, type SharedEntry } from './sharedMath';
-import { splitObligations, type Activity } from './splitObligations';
-import { groupPostings, type HistoryRow } from './transactions';
+import { outstandingByBill, splitObligations, type Activity } from './splitObligations';
+import { groupPostings, withSmsBadge, type HistoryRow } from './transactions';
 
 const date = '2026-06-15T12:00:00Z';
 const bill = (id: string, payer: string, amount: number, shares: SharedEntry['shares']): Activity => ({
@@ -46,8 +46,10 @@ describe('shared obligations', () => {
       { ...row, id: 'cash', account_id: 'bank', amount_cents: 120000, note: 'Dinner [shared-cash:dinner]' },
       { ...row, id: 'share', account_id: null, amount_cents: 40000, note: 'Dinner [shared-personal:dinner]' },
     ];
-    const groups = groupPostings(postings, new Map([['dinner', entry]]));
+    const groups = groupPostings(postings, new Map([['dinner', entry]]), outstandingByBill([{ id: 'dinner', occurred_at: date, entry }]));
     expect(groups).toHaveLength(1);
-    expect(groups[0]).toMatchObject({ type: 'Shared expense', amount: 120000, personalShare: 40000, badges: ['Split'] });
+    expect(groups[0]).toMatchObject({ type: 'Shared expense', amount: 120000, personalShare: 40000, badges: ['Split'],
+      outstanding: { receive: 80000, pay: 0 } });
+    expect(withSmsBadge(groups[0], new Set(['cash'])).badges).toEqual(['Split', 'SMS']);
   });
 });

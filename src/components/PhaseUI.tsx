@@ -45,6 +45,8 @@ export function PostingRow({ group, currency, onOpen }: { group: LogicalPosting;
       <span className={`phase-money ${incoming ? 'phase-positive' : ''}`}>
           {masked ? '••••' : `${transfer && group.legs.length === 2 ? '⇄ ' : group.personalShare !== undefined ? '' : incoming ? '+' : '−'}${formatCurrency(group.amount, currency, true)}`}
           {!masked && group.personalShare !== undefined && <small className="phase-muted split-tx-share">Your share {formatCurrency(group.personalShare, currency, true)}</small>}
+          {!masked && !!group.outstanding?.receive && <small className="phase-muted split-tx-share">Receive {formatCurrency(group.outstanding.receive, currency, true)}</small>}
+          {!masked && !!group.outstanding?.pay && <small className="phase-muted split-tx-share">Pay {formatCurrency(group.outstanding.pay, currency, true)}</small>}
           {!!group.badges.length && <small className="split-tx-badges">{group.badges.join(' · ')}</small>}
       </span>
     </button>

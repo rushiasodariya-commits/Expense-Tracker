@@ -61,6 +61,29 @@ export function useInbox() {
   });
 }
 
+export function useSmsPostingIds(enabled = true) {
+  const owner = useOwnerStore(state => state.owner);
+  return useQuery({
+    queryKey: [...inboxKey, 'sms-postings', owner],
+    enabled: enabled && inboxAvailable && !!owner,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const auth = await inboxSession(owner);
+      const ids = new Set<string>();
+      const pageSize = 200;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase.from('upi_payments').select('posting_id')
+          .eq('user_id', owner).eq('review_status', 'confirmed').not('posting_id', 'is', null).not('sms_method', 'is', null)
+          .order('reviewed_at', { ascending: false }).order('id').range(offset, offset + pageSize - 1)
+          .setHeader('Authorization', auth.Authorization);
+        if (error) throw new Error('Confirmed SMS links are unavailable.');
+        for (const row of data) if (typeof row.posting_id === 'string') ids.add(row.posting_id);
+        if (data.length < pageSize) return ids;
+      }
+    },
+  });
+}
+
 export function useCaptureState() {
   const owner = useOwnerStore(state => state.owner);
   return useQuery({

@@ -76,3 +76,13 @@ export function requirePreservedAllocations(
     }
   }
 }
+
+export function outstandingByBill(activity: Activity[]) {
+  const totals = new Map<string, { receive: number; pay: number }>();
+  for (const row of splitObligations(activity).obligations) {
+    const total = totals.get(row.bill.id) ?? { receive: 0, pay: 0 };
+    total[row.direction > 0 ? 'receive' : 'pay'] += row.amount - row.settled;
+    totals.set(row.bill.id, total);
+  }
+  return totals;
+}

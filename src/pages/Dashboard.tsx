@@ -12,11 +12,11 @@ import { useFriends, useRecentGroups } from '../lib/hooks/useLedger';
 import SyncStatusBadge from '../components/core/SyncStatusBadge';
 import { lazy, Suspense, useState } from 'react';
 import TransactionDetail from '../components/TransactionDetail';
-import type { LogicalPosting } from '../lib/transactions';
+import { withSmsBadge, type LogicalPosting } from '../lib/transactions';
 import { useQuery } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
 import { statementImportEnabled } from '../lib/statements/availability';
-import { inboxAvailable } from '../lib/upi/inbox';
+import { inboxAvailable, useSmsPostingIds } from '../lib/upi/inbox';
 import { useInboxSummary } from '../lib/upi/presentation';
 
 const FinancialInsights = lazy(() => import('../components/FinancialInsights'));
@@ -55,6 +55,7 @@ export default function Dashboard() {
   const budgets = useBudgets();
   const categories = useCategories();
   const recent = useRecentGroups();
+  const { data: smsPostingIds } = useSmsPostingIds();
   const balance = useTotalLiquid();
   const month = useMonthlyCashflow();
   const friends = useFriends();
@@ -149,7 +150,10 @@ export default function Dashboard() {
             <div className="phase-between"><h2>Recent transactions</h2><Link className="phase-link" to="/history">View all</Link></div>
             {recent.isPending ? <p className="phase-muted">Loading transactions…</p> : recent.isError ? <p className="phase-muted">Could not load transactions. <button className="phase-link" onClick={() => void recent.refetch()}>Retry</button></p>
               : recent.data.groups.length === 0 ? <div className="workspace-empty"><p>No transactions yet</p><button type="button" className="phase-link" onClick={() => openQuickEntry()}>Add an expense</button></div>
-              : recent.data.groups.slice(0, 3).map(group => <PostingRow key={group.id} group={group} currency={currency} onOpen={() => setDetail(group)} />)}
+              : recent.data.groups.slice(0, 3).map(group => {
+                const posting = withSmsBadge(group, smsPostingIds);
+                return <PostingRow key={group.id} group={posting} currency={currency} onOpen={() => setDetail(posting)} />;
+              })}
           </section>
         </div>
       </div>
