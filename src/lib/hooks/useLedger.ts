@@ -18,7 +18,7 @@ export function useRecentGroups() {
       const entries = new Map(activity.map(row => [row.id, row.entry]));
       const outstanding = outstandingByBill(activity);
       const previews = groupPostings(recent, entries, outstanding);
-      const groups = await Promise.all(previews.slice(0, 3).map(async preview => {
+      const groups = await Promise.all(previews.slice(0, 6).map(async preview => {
         if (preview.id.startsWith('row:')) return preview;
         const [kind, id] = preview.id.split(':', 2);
         if (kind === 'planning' || kind === 'planning-settlement') {

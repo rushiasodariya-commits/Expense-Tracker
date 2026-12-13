@@ -1,0 +1,59 @@
+.phase-history { width: min(100%, 56rem); }
+.history-header, .history-toolbar { margin-bottom: 10px; }
+.history-header { gap: 6px; }
+.history-period, .history-filter-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  font-weight: 550;
+  font-size: .86rem;
+}
+.history-period { color: var(--color-p-primary); padding: 0 6px; }
+.history-period select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.history-period:focus-within { outline: 2px solid var(--color-p-primary); border-radius: var(--workspace-control-radius); }
+.history-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; padding: 6px; }
+.history-actions[hidden] { display: none; }
+.history-actions .phase-chip { border: 0; }
+.history-toolbar { display: grid; align-items: center; }
+.history-search { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.history-search-field { flex: 1; min-width: 0; position: relative; }
+.history-search-field svg { position: absolute; left: 12px; top: 14px; color: var(--color-p-text-sub); pointer-events: none; }
+.history-search .phase-field { font-size: .91rem; padding-inline-start: 36px; background: var(--color-p-surface); border: 1px solid var(--color-p-outline); }
+.history-search input::placeholder { color: var(--color-p-text-dim); }
+.history-filter-button { flex: none; padding-right: 4px; }
+.history-types { display: flex; align-items: stretch; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--color-p-outline); margin-top: 6px; }
+.history-types button { font-weight: 530; min-height: 44px; min-width: 44px; font-size: .89rem; color: var(--color-p-text-sub); padding-inline: 4px; border-bottom: 2px solid transparent; }
+.history-types button[aria-pressed=true] { border-color: var(--color-p-primary); color: var(--color-p-primary); }
+.history-constraints { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .84rem; color: var(--color-p-text-sub); }
+.history-constraints button { min-height: 44px; text-align: left; }
+.history-filters { display: flex; flex-direction: column; overflow: hidden; width: min(100%, 34rem); max-height: calc(100dvh - 16px - env(safe-area-inset-top)); padding-block: 0; margin-inline: auto; }
+.history-filters > .phase-between { flex: none; min-height: 54px; }
+.history-filters .history-filter-scroll { gap: 12px; overflow-y: auto; padding: 6px 4px 12px; margin-inline: -4px; scroll-padding-block: 10px; }
+.history-filters .phase-field { width: 100%; min-width: 0; max-width: 100%; font-size: .9rem; padding-inline: 7px; }
+.history-filters .phase-form-grid > label { grid-template-columns: minmax(0, 1fr); font-size: .8rem; }
+.history-filters .history-filter-actions { padding-block: 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--color-p-outline); }
+.history-filter-actions .phase-save { margin: 0; width: auto; padding-inline: 20px; min-height: 44px; font-size: .88rem; }
+.history-day .history-day-header { min-height: 38px; }
+.history-day + .history-day { border-top: 1px solid var(--color-p-outline); margin-top: 8px; padding-top: 10px; }
+.history-day .history-day-header h2 { font-size: .9rem; }
+.history-day .history-day-header .phase-muted { text-align: end; font-size: .78rem; }
+.history-day > div + div + div { border-top: 1px solid color-mix(in srgb, var(--color-p-outline) 62%, transparent); }
+.history-day .phase-tx { min-width: 0; }
+@media (min-width: 48rem) {
+  .history-types { gap: 30px; justify-content: flex-start; }
+  .history-types button { padding-inline: 10px; min-height: 48px; }
+  .history-header { margin-bottom: 16px; }
+  .history-day .history-day-header { margin-block: 8px 0; }
+  .history-day .phase-tx .phase-grow { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 14px; }
+  .history-day .phase-tx .phase-money { width: 27%; }
+}
+@media (max-width: 360px) {
+  .history-types { gap: 4px; }
+  .history-types button { font-size: .82rem; }
+  .history-search { gap: 9px; }
+  .history-search .phase-field { font-size: .84rem; }
+  .history-filters .phase-form-grid { gap: 8px; }
+  .history-filters .phase-field { font-size: .84rem; }
+}

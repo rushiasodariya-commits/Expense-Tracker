@@ -1,3 +1,5 @@
+import './insights.css';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -29,12 +31,12 @@ export default function ExpenseCalendar() {
     const next=shift(direction);
     setMonth(next); setSelected(next===today.slice(0,7) ? today : next+'-01');
   }
-  return <div className="phase-page">
-    <header className="phase-between"><h1>Expense calendar</h1><Link className="phase-link" to="/accounts">Accounts</Link></header>
-    <section className="phase-card">
-      <div className="phase-between"><button aria-label="Previous month" className="phase-chip" onClick={() => changeMonth(-1)}>‹</button>
+  return <div className="phase-page expense-calendar">
+    <header className="phase-between"><h1>Expense calendar</h1><Link className="phase-link" to="/analytics">Insights</Link></header>
+    <section className="calendar-view">
+      <div className="phase-between"><button aria-label="Previous month" className="phase-icon-button" onClick={() => changeMonth(-1)}><ChevronLeft size={19} /></button>
         <h2>{first.toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'})}</h2>
-        <button aria-label="Next month" className="phase-chip" disabled={month >= today.slice(0,7)} onClick={() => changeMonth(1)}>›</button></div>
+        <button aria-label="Next month" className="phase-icon-button" disabled={month >= today.slice(0,7)} onClick={() => changeMonth(1)}><ChevronRight size={19} /></button></div>
       <label className="phase-link"><input type="checkbox" checked={showIncome} onChange={e=>setShowIncome(e.target.checked)} /> Show earned income</label>
       <div className="calendar-grid">
         {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(day=><span className="phase-muted text-center" key={day}>{day}</span>)}
@@ -42,9 +44,9 @@ export default function ExpenseCalendar() {
         {Array.from({length:count},(_,index)=>{
           const day=month+'-'+String(index+1).padStart(2,'0');
           const value=days.get(day) ?? 0;
-          const intensity=!masked && value>0 && maximum ? 12+Math.round(value/maximum*55) : 0;
+          const intensity=!masked && value>0 && maximum ? 9+Math.round(value/maximum*25) : 0;
           return <button key={day} aria-pressed={day===selected} className="phase-chip calendar-day"
-            style={intensity ? { background:'color-mix(in srgb, var(--phase-selected) '+intensity+'%, var(--color-p-surface))',borderColor:'var(--color-p-primary)' } : undefined}
+            style={intensity ? { background:'color-mix(in srgb, var(--color-p-primary) '+intensity+'%, var(--color-p-surface))' } : undefined}
             aria-label={day+(masked ? '' : ', '+ (showIncome?'income ':'personal spending ')+money(value))} onClick={()=>setSelected(day)}>{index+1}{!masked&&value!==0&&<span aria-hidden="true">{value<0?'↩':'•'}</span>}</button>;
         })}
       </div>

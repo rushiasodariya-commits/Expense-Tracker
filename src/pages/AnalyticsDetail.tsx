@@ -1,18 +1,20 @@
 import { createElement, useState } from 'react';
-import { useCategorySpend, useSpendTrends, useLedgerToday } from '../lib/hooks/useAnalyticsData';
-import { defaultDateRange, formatRangeWindow, getRangeWindow, type DateRange } from '../lib/analyticsRange';
-import { useTransactions } from '../lib/hooks/queries';
+import { useSpendTrends } from '../lib/hooks/useAnalyticsData';
+import type { RangeWindow } from '../lib/analyticsRange';
+import type { Report } from '../lib/reporting';
+import { useCategories, useTransactions } from '../lib/hooks/queries';
 import AnnotatedDonutChart from '../components/charts/AnnotatedDonutChart';
 import DetailedAreaChart from '../components/charts/DetailedAreaChart';
 import BarGroupChart from '../components/charts/BarGroupChart';
-import TreemapChart from '../components/charts/TreemapChart';
+import { categoryPalette, type ChartCategory } from '../components/charts/categoryColors';
 import { useUIStore } from '../stores/useUIStore';
+import { useOwnerPreferences } from '../lib/ownerPreferences';
 import { formatCurrency, cleanTransactionNote } from '../lib/utils';
 import { ledgerTimezone, readNote } from '../lib/ledger';
 import { Link } from 'react-router-dom';
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, ArrowLeftRight, ReceiptText } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, ArrowLeftRight } from 'lucide-react';
+import type { ReportView } from './Analytics';
 import { getCategoryIcon } from '../lib/constants';
-import DateRangePicker from '../components/DateRangePicker';
 
 type AnalyticTransaction = NonNullable<ReturnType<typeof useTransactions>['data']>[number];
 
@@ -24,7 +26,7 @@ function TransactionRow({ tx, currency }: { tx: AnalyticTransaction; currency: s
   const badge = fields['shared-settlement'] ? 'Settlement' : fields['shared-refund'] ? 'Refund' : fields['shared-personal'] ? 'Personal share' : fields['saving-transfer'] ? 'Savings transfer' : null;
   const Icon = getCategoryIcon(tx.category_icon);
   const isTransfer = tx.type === 'transfer_out' || tx.type === 'transfer_in';
-  const className = 'w-full text-left flex items-center justify-between py-3 border-b border-p-outline last:border-0 hover:bg-p-surface-high cursor-pointer transition-colors px-2 -mx-2 rounded-xl';
+  const className = 'insight-tx';
   const contents = <>
       <div className="insights-transaction-copy flex items-center gap-3">
         <div className={tx.type === 'expense' ? 'p-expense-icon' : isTransfer ? 'p-transfer-icon' : 'p-income-icon'}>
@@ -33,7 +35,7 @@ function TransactionRow({ tx, currency }: { tx: AnalyticTransaction; currency: s
         <div className="min-w-0 break-words">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-sm leading-tight line-clamp-1">
-              {cleanTransactionNote(tx.note) || (tx.type === 'expense' ? 'Expense' : isTransfer ? 'Transfer' : 'Income')}
+              {cleanTransactionNote(tx.note) || fields.merchant?.[0] || tx.category_name || (tx.type === 'expense' ? 'Expense' : isTransfer ? 'Transfer' : 'Income')}
             </span>
             {badge && <span className="text-xs text-p-text-sub">{badge}</span>}
             {tx.debt_id && tx.type === 'expense' && (
@@ -64,26 +66,11 @@ function TransactionRow({ tx, currency }: { tx: AnalyticTransaction; currency: s
     : <button type="button" className={className} onClick={() => { setEditingTransactionId(tx.id); setExpenseModalOpen(true); }}>{contents}</button>;
 }
 
-export default function AnalyticsDetail() {
-  const [range, setRange] = useState<DateRange>(defaultDateRange);
-  const [tab, setTab] = useState<'charts' | 'transactions'>('charts');
+
+function Transactions({ period }: { period: RangeWindow }) {
+  const currency = useUIStore(state => state.currency);
   const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
-  const [offset, setOffset] = useState(0);
-  const today = useLedgerToday();
-  const period = getRangeWindow(range, offset, today);
-
-  const handleRangeChange = (r: DateRange) => {
-    setRange(r);
-    setOffset(0);
-  };
-
-  const { currency } = useUIStore();
-  const { data: categoryData, isLoading: catLoading } = useCategorySpend(period, tab === 'charts');
-  const positiveCategories = categoryData?.filter(category => category.total > 0) ?? [];
-  const refundsExceedingSpending = categoryData?.filter(category => category.total < 0) ?? [];
-  const { data: trends, isLoading: trendsLoading } = useSpendTrends(period, tab === 'charts');
-  const { data: allTxs, isLoading: txsLoading } = useTransactions(period);
-
+  const { data: allTxs, isPending, isError } = useTransactions(period);
   const visibleTxs = allTxs?.filter(tx => !readNote(tx.note).fields['shared-cash']) ?? [];
   const filteredTxs = visibleTxs.filter(tx => {
     const fields = readNote(tx.note).fields;
@@ -92,113 +79,64 @@ export default function AnalyticsDetail() {
     return (fields['shared-refund'] ? 'expense' : tx.type) === txFilter;
   });
 
-  return (
-    <div className="analytics-detail">
-      <div className="ledger-view-switch mb-4" role="group" aria-label="Detailed insights views">
-        <button
-          onClick={() => setTab('charts')}
-          className="phase-chip" aria-pressed={tab === 'charts'}
-        >
-          Charts
-        </button>
-        <button
-          onClick={() => setTab('transactions')}
-          className="phase-chip" aria-pressed={tab === 'transactions'}
-        >
-          All Transactions {allTxs ? `(${visibleTxs.length})` : ''}
-        </button>
+  return <section className="insight-transactions">
+    <div className="phase-between">
+      <h2>All Transactions {allTxs ? `(${visibleTxs.length})` : ''}</h2>
+      <div role="group" aria-label="Transaction type">
+        {(['all', 'expense', 'income'] as const).map(f => (
+          <button key={f} onClick={() => setTxFilter(f)} aria-pressed={txFilter === f}>
+            {f === 'all' ? 'All' : f === 'expense' ? 'Expenses' : 'Income'}
+          </button>
+        ))}
       </div>
-
-      <div className="chart-controls insights-date-controls">
-        <DateRangePicker value={range} onChange={handleRangeChange} />
-        {range !== 'all' && (
-          <div className="insights-period">
-            <button
-              type="button" aria-label="Previous period"
-              onClick={() => setOffset(o => o + 1)}
-              className="phase-icon-button"
-            >
-              <ChevronLeft size={20} aria-hidden="true" />
-            </button>
-            <span role="status" className="text-sm font-semibold tracking-wide text-p-text-sub text-center">
-              {formatRangeWindow(range, period)}
-            </span>
-            <button
-              type="button" aria-label="Next period"
-              onClick={() => setOffset(o => Math.max(0, o - 1))}
-              disabled={offset === 0}
-              className="phase-icon-button"
-            >
-              <ChevronRight size={20} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
-
-      {tab === 'charts' ? (
-        <div className="chart-grid">
-          {/* Annotated Donut */}
-          <section className="p-card chart-card">
-            <h2 className="chart-title">By Category</h2>
-            {catLoading ? <div className="h-80 animate-pulse bg-p-surface-high rounded-2xl" /> : <AnnotatedDonutChart data={positiveCategories} />}
-            {refundsExceedingSpending.map(category => <p className="phase-muted" key={category.category}>
-              {category.category} · Net refund {formatCurrency(-category.total, currency)}</p>)}
-          </section>
-
-          {/* Detailed Area Chart */}
-          <section className="p-card chart-card">
-            <h2 className="chart-title">Daily Trend</h2>
-            {trendsLoading
-              ? <div className="h-72 animate-pulse bg-p-surface-high rounded-2xl mt-2" />
-              : <DetailedAreaChart data={trends?.daily ?? []} keys={trends?.categories ?? []} />}
-          </section>
-
-          {/* Grouped Bar Chart */}
-          <section className="p-card chart-card">
-            <h2 className="chart-title">Weekly Breakdown</h2>
-            {trendsLoading
-              ? <div className="h-64 animate-pulse bg-p-surface-high rounded-2xl mt-2" />
-              : <BarGroupChart data={trends?.weekly ?? []} keys={trends?.categories ?? []} />}
-          </section>
-
-          {/* Treemap Breakdown */}
-          <section className="p-card chart-card">
-            <h2 className="chart-title">Spend Map</h2>
-            {catLoading ? <div className="h-64 animate-pulse bg-p-surface-high rounded-2xl" /> : <TreemapChart data={positiveCategories} />}
-          </section>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {/* Type filter */}
-          <div className="ledger-view-switch" role="group" aria-label="Transaction type">
-            {(['all', 'expense', 'income'] as const).map(f => (
-              <button
-                key={f}
-                onClick={() => setTxFilter(f)}
-                className="phase-chip" aria-pressed={txFilter === f}
-              >
-                {f === 'all' ? 'All' : f === 'expense' ? 'Expenses' : 'Income'}
-              </button>
-            ))}
-          </div>
-
-          {/* Transaction list */}
-          <div className="p-card px-5 py-2">
-            {txsLoading ? (
-              [...Array(6)].map((_, i) => <div key={i} className="h-16 my-2 rounded-2xl bg-p-surface animate-pulse" />)
-            ) : filteredTxs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 gap-2 text-p-text-sub">
-                <ReceiptText size={36} strokeWidth={1.4} className="empty-receipt" />
-                <p className="text-sm">No transactions found</p>
-              </div>
-            ) : (
-              filteredTxs.map(tx => (
-                <TransactionRow key={tx.id} tx={tx} currency={currency} />
-              ))
-            )}
-          </div>
-        </div>
-      )}
     </div>
-  );
+    {isError ? <p role="alert">Could not load transactions.</p> : isPending ? <p role="status">Loading transactions…</p>
+      : !filteredTxs.length ? <p className="phase-muted">No transactions found</p>
+      : filteredTxs.map(tx => <TransactionRow key={tx.id} tx={tx} currency={currency} />)}
+  </section>;
+}
+
+function Trends({ period, data }: { period: RangeWindow; data: ChartCategory[] }) {
+  const trends = useSpendTrends(period);
+  const [selected, setSelected] = useState<string[]>([]);
+  const compare = data.filter(row => selected.includes(row.id));
+  if (trends.isPending) return <p role="status">Loading spending trends…</p>;
+  if (trends.isError) return <p role="alert">Could not load trends. <button className="phase-link" onClick={() => void trends.refetch()}>Retry</button></p>;
+  if (!data.length) return <p className="phase-muted">No personal spending in this period.</p>;
+  return <>
+    <section>
+      <div className="trend-heading">
+        <h2>Daily spending</h2>
+        <details className="trend-compare">
+          <summary>Compare categories</summary>
+          <fieldset>
+            <legend className="sr-only">Daily and weekly categories</legend>
+            {data.map(row => <label key={row.id}>
+              <input type="checkbox" checked={selected.includes(row.id)} onChange={e => setSelected(
+                e.target.checked ? [...selected, row.id] : selected.filter(item => item !== row.id)
+              )} />
+              <i className="report-dot" aria-hidden="true" style={{ background: row.color }} />{row.name}
+            </label>)}
+          </fieldset>
+        </details>
+      </div>
+      {compare.length > 0 && <button className="insight-action" onClick={() => setSelected([])}>Show total spending</button>}
+      <DetailedAreaChart data={trends.data.daily} compare={compare} />
+    </section>
+    <section><h2>Weekly breakdown</h2>
+      <BarGroupChart data={trends.data.weekly} categories={data} compare={compare} />
+    </section>
+  </>;
+}
+
+export default function AnalyticsDetail({ view, period, categories }: {
+  view: ReportView; period: RangeWindow; categories: Report['categories'];
+}) {
+  const { categoryColors } = useOwnerPreferences();
+  const { data: directory } = useCategories();
+  const color = categoryPalette(directory?.map(item => item.id) ?? [], categoryColors);
+  const data = categories.map(row => ({ ...row, color: color(row.id) }));
+  if (view === 'Categories') return <AnnotatedDonutChart data={data} />;
+  if (view === 'Trends') return <Trends period={period} data={data} />;
+  return <Transactions period={period} />;
 }

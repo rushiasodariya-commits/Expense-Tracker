@@ -4,7 +4,7 @@ import { getCategoryIcon } from '../lib/constants';
 import { formatCurrency } from '../lib/utils';
 import { useOwnerPreferences } from '../lib/ownerPreferences';
 import { readNote } from '../lib/ledger';
-import type { LogicalPosting } from '../lib/transactions';
+import { postingTitle, type LogicalPosting } from '../lib/transactions';
 
 const suggested = [
   ['Food', Utensils], ['Travel', CarFront], ['Snacks', Coffee], ['Shopping', ShoppingBag],
@@ -26,6 +26,8 @@ export function PostingRow({ group, currency, onOpen }: { group: LogicalPosting;
   const incoming = row.type === 'income' || row.type === 'transfer_in';
   const description = [...new Set(group.legs.map(leg => leg.account_name).filter(Boolean))].join(transfer ? ' → ' : ' + ');
   const { fields } = readNote(row.note);
+  const title = postingTitle(group);
+  const badges = group.badges.filter(badge => badge !== group.type && badge !== 'Split');
   const method = fields.method?.[0];
   const creditAgainstExpense = ['Refund', 'Reimbursement', 'Reversal'].includes(group.type);
   const unresolved = group.type === 'Unresolved';
@@ -39,15 +41,17 @@ export function PostingRow({ group, currency, onOpen }: { group: LogicalPosting;
         {icon ? createElement(icon, { size: 19, 'aria-hidden': true }) : <CategoryIcon name={row.category_name} icon={row.category_icon} id={row.category_id} />}
       </span>
       <span className="phase-grow">
-        <span className="phase-tx-name" title={group.title}>{group.title}</span>
-        <span className="phase-muted phase-tx-description">{[movement || friend || creditAgainstExpense ? group.type : row.category_name ?? group.type, method || description].filter(Boolean).join(' · ')}</span>
+        <span className="phase-tx-name" title={title}>{title}</span>
+        <span className="phase-muted phase-tx-description">{[group.personalShare !== undefined ? 'Split' : movement || friend || creditAgainstExpense ? group.type : row.category_name ?? group.type,
+          method || description].filter(label => label && label !== title).join(' · ')}
+          {!!badges.length && <span className="phase-tx-badge"> · {badges.join(' · ')}</span>}
+        </span>
       </span>
       <span className={`phase-money ${incoming ? 'phase-positive' : ''}`}>
           {masked ? '••••' : `${transfer && group.legs.length === 2 ? '⇄ ' : group.personalShare !== undefined ? '' : incoming ? '+' : '−'}${formatCurrency(group.amount, currency, true)}`}
           {!masked && group.personalShare !== undefined && <small className="phase-muted split-tx-share">Your share {formatCurrency(group.personalShare, currency, true)}</small>}
           {!masked && !!group.outstanding?.receive && <small className="phase-muted split-tx-share">Receive {formatCurrency(group.outstanding.receive, currency, true)}</small>}
           {!masked && !!group.outstanding?.pay && <small className="phase-muted split-tx-share">Pay {formatCurrency(group.outstanding.pay, currency, true)}</small>}
-          {!!group.badges.length && <small className="split-tx-badges">{group.badges.join(' · ')}</small>}
       </span>
     </button>
   );

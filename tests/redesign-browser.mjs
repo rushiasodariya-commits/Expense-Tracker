@@ -117,7 +117,7 @@ try {
         await page.getByRole('combobox', { name: 'Theme' }).selectOption('light');
         await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
       }
-      await jump('/', /expense tracker/i, 'dashboard');
+      await jump('/', /expense tracker|overview/i, 'dashboard');
       await page.getByRole('button', { name: /^(?:add expense|new expense|add transaction|new entry)$/i }).first().click();
       const quick = page.getByRole('dialog');
       await quick.getByRole('button', { name: '2', exact: true }).click();
@@ -146,11 +146,11 @@ try {
         dialog = page.getByRole('dialog');
         await dialog.getByRole('heading').first().waitFor();
         await page.waitForFunction(() => document.querySelector('#tx-note')?.value.includes('Canteen'));
-        const editPrefill = await dialog.evaluate(element => ({ category: element.querySelector('input[name="category_id"]:checked')?.value ?? '',
+        const editPrefill = await dialog.evaluate(element => ({ category: element.querySelector('.entry-row[aria-haspopup="dialog"] span')?.textContent ?? '',
           noteIncludesInternalMetadata: (element.querySelector('#tx-note')?.value ?? '').includes('[method:UPI]') }));
         await take('history-edit', { editPrefill });
         if (process.env.EXPENSE_EXPECT_PREFILL === '1') {
-          assert.equal(editPrefill.category, 'food', 'Editing an existing transaction must retain its saved category');
+          assert.equal(editPrefill.category, 'Food', 'Editing an existing transaction must retain its saved category');
           assert.equal(editPrefill.noteIncludesInternalMetadata, false, 'Existing transaction metadata belongs out of the editable note');
         }
         await page.keyboard.press('Escape');

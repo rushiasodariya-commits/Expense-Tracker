@@ -131,6 +131,12 @@ export function groupPostings(rows: HistoryRow[], shared = new Map<string, Share
 
 export type LogicalPosting = ReturnType<typeof groupPostings>[number];
 
+export function postingTitle(group: LogicalPosting) {
+  if (!/^expense$/i.test(group.title)) return group.title;
+  const row = group.representative;
+  return readNote(row.note).fields.merchant?.[0]?.trim() || row.category_name || group.title;
+}
+
 export function withSmsBadge(group: LogicalPosting, postingIds?: ReadonlySet<string>) {
   if (!postingIds || group.badges.includes('SMS') || !group.legs.some(row => postingIds.has(row.id))) return group;
   return { ...group, badges: [...group.badges, 'SMS'] };

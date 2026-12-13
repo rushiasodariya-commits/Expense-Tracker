@@ -1,264 +1,84 @@
 import { useState } from 'react';
-import { Group } from '@visx/group';
-import { AreaClosed, LinePath } from '@visx/shape';
-import { scaleUtc, scaleLinear, scaleOrdinal } from '@visx/scale';
-import { curveMonotoneX } from '@visx/curve';
+import { LinePath } from '@visx/shape';
+import { scaleLinear } from '@visx/scale';
 import { ParentSize } from '@visx/responsive';
-import { AxisBottom, AxisLeft } from '@visx/axis';
-import { GridRows } from '@visx/grid';
-import { LegendOrdinal } from '@visx/legend';
-import { LinearGradient } from '@visx/gradient';
-import { chartColors, formatCurrency } from '../../lib/utils';
+import type { TrendPoint } from '../../lib/hooks/useAnalyticsData';
+import { formatCurrency } from '../../lib/utils';
 import { useUIStore } from '../../stores/useUIStore';
+import type { ChartCategory } from './categoryColors';
 
-const axisDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const axisAmount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
 
-export default function DetailedAreaChart({ data, keys }: { data: any[]; keys: string[] }) {
-  const { currency } = useUIStore();
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-
-  if (!data || data.length === 0 || keys.length === 0) {
-    return <div className="text-p-text-sub text-center py-8 text-sm">No daily data available</div>;
+export default function DetailedAreaChart({ data, compare }: { data: TrendPoint[]; compare: ChartCategory[] }) {
+  const currency = useUIStore(state => state.currency);
+  const [selected, setSelected] = useState<number | null>(null);
+  if (!data.length) return <p className="phase-muted">No daily data.</p>;
+  const last = data.length - 1;
+  const index = Math.min(last, selected ?? last);
+  const point = data[index];
+  const series = compare.length ? compare.map(row => ({
+    id: row.id, color: row.color, name: row.name,
+    amount: (day: TrendPoint) => day.amounts.get(row.id) ?? 0,
+  })) : [{ id: 'total', color: 'var(--color-p-primary)', name: 'Net spending', amount: (day: TrendPoint) => day.total }];
+  const money = (value: number) => formatCurrency(value, currency, true);
+  const reading = series.map(item => item.name + ' ' + money(item.amount(point))).join(', ');
+  let min = 0, max = 0;
+  for (const day of data) for (const item of series) {
+    const value = item.amount(day);
+    min = Math.min(min, value);
+    max = Math.max(max, value);
   }
-
-  const xAccessor = (d: any) => new Date(d.date).valueOf();
-
-  const colorScale = scaleOrdinal<string, string>({
-    domain: keys,
-    range: chartColors,
-  });
-
-  return (
-    <div className="flex flex-col items-center w-full">
-      <div className="flex flex-wrap justify-center mb-6 mt-2 px-4 gap-x-6 gap-y-2">
-        <LegendOrdinal scale={colorScale} direction="row" labelMargin="0 15px 0 0">
-          {labels => (
-            <div className="flex flex-row flex-wrap justify-center items-center">
-              {labels.map((label, i) => (
-                <div
-                  key={`legend-${i}`}
-                  className="flex items-center gap-2 mr-4 mb-2 cursor-pointer"
-                  style={{ opacity: hoveredKey && hoveredKey !== label.text ? 0.3 : 1, transition: 'opacity 0.25s ease' }}
-                  onMouseEnter={() => setHoveredKey(label.text)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                >
-                  <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: label.value }} />
-                  <span className="text-xs font-semibold text-p-text">{label.text.replace(/^category:/, '')}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </LegendOrdinal>
-      </div>
-
-      <div className="h-72 w-full">
-        <ParentSize>
-          {({ width, height }) => {
-            if (width < 10) return null;
-            
-            const margin = { top: 28, right: 16, bottom: 40, left: 48 };
-            const xMax = width - margin.left - margin.right;
-            const yMax = height - margin.top - margin.bottom;
-
-            const xScale = scaleUtc({
-              range: [0, xMax],
-              domain: [Math.min(...data.map(xAccessor)), Math.max(...data.map(xAccessor))],
-            });
-
-            const maxVal = Math.max(...data.map(d => Math.max(...keys.map(k => d[k] || 0))));
-            const minVal = Math.min(0, ...data.map(d => Math.min(...keys.map(k => d[k] || 0))));
-            
-            const yScale = scaleLinear({
-              range: [yMax, 0],
-              domain: [minVal * 1.05, Math.max(1, maxVal * 1.05)],
-              nice: true,
-            });
-
-            return (
-              <svg width={width} height={height} className="overflow-visible">
-                <Group left={margin.left} top={margin.top}>
-                  {/* Grids */}
-                  <GridRows scale={yScale} width={xMax} stroke="var(--color-p-outline)" strokeOpacity={0.72} />
-                  
-                  {/* Y Axis */}
-                  <AxisLeft 
-                    scale={yScale} 
-                    numTicks={5} 
-                    stroke="transparent"
-                    tickStroke="transparent"
-                    tickLabelProps={() => ({
-                      fill: 'var(--color-p-text-sub)',
-                      fontSize: 10,
-                      textAnchor: 'end',
-                      dy: '0.33em',
-                      dx: '-0.5em',
-                      fontFamily: 'inherit',
-                      fontWeight: 500
-                    })}
-                    tickFormat={(val: any) => `${currency}${Math.round(val / 100).toLocaleString()}`}
-                  />
-                  
-                  {/* Series lines and areas */}
-                  {keys.map(key => {
-                    const color = colorScale(key);
-                    const isHovered = hoveredKey === key;
-                    const isDimmed = hoveredKey !== null && !isHovered;
-                    return (
-                      <g
-                        key={key}
-                        style={{ opacity: isDimmed ? 0.15 : 1, transition: 'opacity 0.25s ease' }}
-                        onMouseEnter={() => setHoveredKey(key)}
-                        onMouseLeave={() => setHoveredKey(null)}
-                      >
-                        <LinearGradient id={`gradient-${key}`} from={color} to={color} fromOpacity={isHovered ? 0.6 : 0.4} toOpacity={0.0} />
-                        <AreaClosed
-                          data={data}
-                          x={d => (xScale(xAccessor(d)) || 0)}
-                          y={d => (yScale(d[key] || 0) || 0)}
-                          y0={() => yScale(0)}
-                          yScale={yScale}
-                          strokeWidth={0}
-                          fill={`url(#gradient-${key})`}
-                          curve={curveMonotoneX}
-                        />
-                        <LinePath
-                          data={data}
-                          x={d => (xScale(xAccessor(d)) || 0)}
-                          y={d => (yScale(d[key] || 0) || 0)}
-                          stroke={color}
-                          strokeWidth={isHovered ? 3 : 2}
-                          curve={curveMonotoneX}
-                          style={{ transition: 'stroke-width 0.2s ease' }}
-                        />
-                        {/* Data Points + hover pills (decluttered) */}
-                        {(() => {
-                          const pillH = 22;
-                          const gap = 4; // min spacing between pills
-
-                          // Build all dot metadata
-                          const dots = data.map((d, i) => {
-                            const val = d[key] || 0;
-                            if (val === 0) return null;
-                            const cx = xScale(xAccessor(d)) || 0;
-                            const cy = yScale(val) || 0;
-                            const label = formatCurrency(Math.round(val), currency);
-                            const pillW = Math.max(label.length * 7.5 + 16, 56);
-
-                            // Clamp horizontally within [0, xMax - pillW]
-                            const rawPx = cx - pillW / 2;
-                            const px = Math.max(0, Math.min(rawPx, xMax - pillW));
-
-                            // Vertical placement: 8px above dot, or below dot if near top edge
-                            let py = cy - pillH - 8;
-                            if (py < -margin.top + 4) {
-                              py = cy + 10;
-                            }
-
-                            return { d, i, val, cx, cy, label, pillW, pillH, px, py };
-                          });
-
-                          // Greedy declutter: priority = highest value first
-                          const accepted: { x: number; y: number; w: number; h: number }[] = [];
-                          const visiblePills = new Set<number>();
-
-                          if (isHovered) {
-                            const sorted = [...dots]
-                              .map((dot, origIdx) => ({ dot, origIdx }))
-                              .filter(x => x.dot !== null)
-                              .sort((a, b) => (b.dot!.val - a.dot!.val));
-
-                            for (const { dot } of sorted) {
-                              if (!dot) continue;
-                              const overlaps = accepted.some(a =>
-                                dot.px < a.x + a.w + gap &&
-                                dot.px + dot.pillW + gap > a.x &&
-                                dot.py < a.y + a.h + gap &&
-                                dot.py + dot.pillH + gap > a.y
-                              );
-                              if (!overlaps) {
-                                accepted.push({ x: dot.px, y: dot.py, w: dot.pillW, h: dot.pillH });
-                                visiblePills.add(dot.i);
-                              }
-                            }
-                          }
-
-                          return dots.map(dot => {
-                            if (!dot) return null;
-                            const { i, cx, cy, label, pillW, px, py } = dot;
-                            const showPill = isHovered && visiblePills.has(i);
-                            return (
-                              <g key={`${key}-dot-${i}`}>
-                                <circle
-                                  cx={cx}
-                                  cy={cy}
-                                  r={isHovered ? 4 : 3}
-                                  fill={color}
-                                  stroke="var(--color-p-surface)"
-                                  strokeWidth={1.5}
-                                  style={{ transition: 'r 0.2s ease' }}
-                                />
-                                {showPill && (
-                                  <g className="pointer-events-none">
-                                    <rect
-                                      x={px}
-                                      y={py}
-                                      width={pillW}
-                                      height={pillH}
-                                      rx={6}
-                                      ry={6}
-                                      fill="var(--color-p-surface)"
-                                      stroke={color}
-                                      strokeWidth={1}
-                                    />
-                                    <text
-                                      x={px + pillW / 2}
-                                      y={py + pillH / 2}
-                                      textAnchor="middle"
-                                      dominantBaseline="middle"
-                                      fill="var(--color-p-text)"
-                                      fontSize={10}
-                                      fontWeight="700"
-                                    >
-                                      {label}
-                                    </text>
-                                  </g>
-                                )}
-                              </g>
-                            );
-                          });
-                        })()}
-                      </g>
-                    );
-                  })}
-
-                  {/* X Axis */}
-                  <AxisBottom 
-                    top={yMax} 
-                    scale={xScale} 
-                    numTicks={width < 350 ? 4 : 5}
-                    stroke="transparent"
-                    tickStroke="transparent"
-                    tickFormat={(val: any) => axisDate.format(new Date(val))}
-                    tickLabelProps={(_val: any, index: number, ticks: any[]) => {
-                      const isFirst = index === 0;
-                      const isLast = index === ticks.length - 1;
-                      return {
-                        fill: 'var(--color-p-text-sub)',
-                        fontSize: 10,
-                        textAnchor: isFirst ? 'start' : isLast ? 'end' : 'middle',
-                        dx: isFirst ? '-0.5em' : isLast ? '0.5em' : '0',
-                        dy: '0.5em',
-                        fontFamily: 'inherit',
-                        fontWeight: 500
-                      };
-                    }}
-                  />
-                </Group>
-              </svg>
-            );
-          }}
-        </ParentSize>
-      </div>
+  const y = scaleLinear({ domain: [min, max || (min === 0 ? 100 : 0)], range: [160, 16], nice: 4 });
+  const ticks = y.ticks(4).filter(Number.isInteger);
+  const tickLabel = (value: number) => currency + axisAmount.format(value / 100);
+  const left = Math.max(...ticks.map(value => tickLabel(value).length)) * 7 + 12;
+  return <div className="daily-chart">
+    <div className="daily-readout">
+      <strong>{point.label}</strong>
+      <div>{series.map(item => <span key={item.id}>
+        {compare.length > 0 && <><i className="report-dot" style={{ background: item.color }} />{item.name} </>}
+        {money(item.amount(point))}
+      </span>)}</div>
     </div>
-  );
+    <div className="daily-plot">
+      <ParentSize>{({ width }) => {
+        if (width < left + 10) return null;
+        const end = width - 8;
+        const x = (i: number) => last ? left + (end - left) * i / last : (left + end) / 2;
+        const intervals = Math.min(last, Math.max(1, Math.floor((end - left) / 78)));
+        const positions = Array.from({ length: intervals + 1 }, (_, i) => intervals ? Math.round(i * last / intervals) : 0);
+        return <svg width={width} height={190} tabIndex={0} role="slider" aria-label="Day of spending"
+          aria-valuemin={1} aria-valuemax={data.length} aria-valuenow={index + 1} aria-valuetext={point.label + ', ' + reading}
+          onKeyDown={event => {
+            const keys: Record<string, number> = { ArrowRight: index + 1, ArrowUp: index + 1, ArrowLeft: index - 1, ArrowDown: index - 1, Home: 0, End: last };
+            if (Object.hasOwn(keys, event.key)) {
+              event.preventDefault();
+              setSelected(Math.min(last, Math.max(0, keys[event.key])));
+            }
+          }}
+          onPointerMove={event => {
+            const px = event.clientX - event.currentTarget.getBoundingClientRect().left;
+            setSelected(Math.max(0, Math.min(last, Math.round((px - left) / (end - left) * last))));
+          }}
+          onPointerDown={event => {
+            const px = event.clientX - event.currentTarget.getBoundingClientRect().left;
+            setSelected(Math.max(0, Math.min(last, Math.round((px - left) / (end - left) * last))));
+          }}>
+          {ticks.map(value => <g key={value}>
+            <line x1={left} x2={end} y1={y(value)} y2={y(value)} stroke="var(--color-p-outline)" strokeDasharray={value ? '2 3' : undefined} />
+            <text textAnchor="end" x={left - 8} y={y(value) + 4}>{tickLabel(value)}</text>
+          </g>)}
+          {positions.map(i => <text key={i} y={182} x={x(i)} textAnchor={i === 0 && last ? 'start' : i === last && last ? 'end' : 'middle'}>
+            {data[i].label}
+          </text>)}
+          <line x1={x(index)} x2={x(index)} y1={16} y2={160} stroke="var(--color-p-text-sub)" strokeDasharray="3 4" />
+          {series.map((item, order) => <g key={item.id}>
+            <LinePath data={data} x={(_, i) => x(i)} y={day => y(item.amount(day))}
+              stroke={item.color} strokeWidth={2.2} strokeLinejoin="round" strokeDasharray={order % 2 ? '5 3' : undefined} />
+            <circle cx={x(index)} cy={y(item.amount(point))} r={4} fill={item.color} stroke="var(--color-p-bg)" strokeWidth={1.5} />
+          </g>)}
+        </svg>;
+      }}</ParentSize>
+    </div>
+  </div>;
 }

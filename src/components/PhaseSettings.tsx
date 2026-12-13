@@ -69,9 +69,11 @@ export default function PhaseSettings() {
           <option value="">Use last account</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
         </select></label>
       </div>
-      <div className="phase-actions">
-        {'vibrate' in navigator && <button type="button" className="phase-chip" aria-pressed={prefs.haptics} onClick={() => update({ haptics: !prefs.haptics })}>Keypad haptics</button>}
-      </div>
+      {'vibrate' in navigator && <label className="tracking-switch-row">
+        <span className="phase-grow">Keypad haptics</span>
+        <input type="checkbox" role="switch" className="tracking-switch" checked={prefs.haptics}
+          onChange={event => update({ haptics: event.target.checked })} />
+      </label>}
       <details className="phase-list-line settings-disclosure">
         <summary>App lock PIN <ChevronDown size={17} aria-hidden="true" /></summary>
         <form onSubmit={event => { event.preventDefault(); void togglePin(); }}>

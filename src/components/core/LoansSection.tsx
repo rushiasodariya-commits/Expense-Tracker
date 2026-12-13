@@ -1,21 +1,29 @@
 import { useState } from 'react';
-import { HandCoins, ChevronDown, ChevronUp, CheckCircle2 } from 'lucide-react';
-import { useDebts } from '../../lib/hooks/queries';
+import { HandCoins, ChevronDown, ChevronRight } from 'lucide-react';
+import { useAccounts, useDebts } from '../../lib/hooks/queries';
 import { useMutations } from '../../lib/hooks/mutations';
-import { useAccounts } from '../../lib/hooks/queries';
 import { useUIStore } from '../../stores/useUIStore';
 import { formatCurrency, formatTransactionNote } from '../../lib/utils';
 import { getExpenseOwner } from '../../lib/supabase/client';
 import { parseMinorUnits } from '../../lib/ledger';
 import { useOwnerPreferences } from '../../lib/ownerPreferences';
 
-// ── Repayment inline form ───────────────────────────────────────────────────
+type Loan = {
+  id: string;
+  borrower_name: string;
+  note: string | null;
+  lent_at: string | null;
+  balance_remaining_cents: number;
+  original_amount_cents: number;
+  settled_at: string | null;
+  direction: number;
+};
 
 function RepayForm({
   debt,
   onDone,
 }: {
-  debt: any;
+  debt: Loan;
   onDone: () => void;
 }) {
   const { data: accounts } = useAccounts();
@@ -31,10 +39,14 @@ function RepayForm({
   const maxCents = debt.balance_remaining_cents;
 
   const handleSubmit = async () => {
+    if (loading) return;
     const cents = parseMinorUnits(amount);
-    if (!cents || cents <= 0 || !accountId) return;
+    if (!cents || cents <= 0 || !accountId) {
+      setError('Enter a positive amount with up to two decimals and select an account.');
+      return;
+    }
     if (cents > maxCents) {
-      alert(`Amount cannot exceed the remaining balance of ${formatCurrency(maxCents, currency)}`);
+      setError(`Amount cannot exceed the remaining balance of ${formatCurrency(maxCents, currency)}`);
       return;
     }
     setLoading(true);
@@ -57,201 +69,96 @@ function RepayForm({
   };
 
   return (
-    <div className="mt-3 flex flex-col gap-2 border-t border-p-outline pt-3">
-      <select
-        className="p-input appearance-none text-sm"
-        value={accountId}
-        onChange={e => setAccountId(e.target.value)}
-      >
-        <option value="">Select account to receive repayment</option>
-        {accounts?.map((a: any) => (
-          <option key={a.id} value={a.id}>{a.name}</option>
-        ))}
-      </select>
-      <input
-        type="text"
-        placeholder="Repayment note (optional)…"
-        className="p-input text-sm"
-        value={note}
-        onChange={e => setNote(e.target.value)}
-      />
-      <div className="flex gap-2">
-        <div className="flex items-center rounded-2xl bg-p-bg border border-p-outline px-3.5 py-3 focus-within:border-p-primary-border focus-within:shadow-[0_0_0_3px_rgba(196,181,253,0.08)] transition-all flex-1">
-          <span className="text-sm font-medium text-p-text-dim mr-1.5 select-none shrink-0">
-            {currency}
-          </span>
-          <input
-            type="number"
-            step="0.01"
-            placeholder={(maxCents / 100).toFixed(2)}
-            className="w-full bg-transparent text-sm text-p-text placeholder-p-text-dim outline-none mono-num p-0 border-none min-w-0"
-            value={amount}
-            onChange={e => setAmount(e.target.value)}
-          />
-        </div>
-        <button
-          onClick={handleSubmit}
-          disabled={loading || !amount || !accountId}
-          className="px-4 py-3 rounded-2xl bg-p-primary text-[#1e1040] text-sm font-semibold disabled:opacity-40 hover:brightness-110 transition-all"
-        >
-          {loading ? '…' : 'Log'}
-        </button>
-        <button
-          onClick={onDone}
-          className="px-4 py-3 rounded-2xl border border-p-outline text-sm text-p-text-sub hover:text-p-text transition-colors"
-        >
-          Cancel
+    <form className="split-fields" onSubmit={event => { event.preventDefault(); void handleSubmit(); }}>
+      <label>Receiving account
+        <select className="phase-field" required value={accountId} onChange={e => setAccountId(e.target.value)}>
+          <option value="">Choose an account</option>
+          {accounts?.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+        </select>
+      </label>
+      <label>Repayment amount ({currency})
+        <input className="phase-field" required inputMode="decimal" placeholder={(maxCents / 100).toFixed(2)}
+          value={amount} onChange={e => setAmount(e.target.value)} />
+      </label>
+      <label>Repayment note (optional)
+        <input className="phase-field" value={note} onChange={e => setNote(e.target.value)} />
+      </label>
+      {error && <p className="phase-negative" role="alert">{error}</p>}
+      <div className="phase-actions">
+        <button type="button" onClick={onDone} disabled={loading} className="phase-chip">Cancel</button>
+        <button type="submit" className="phase-save" disabled={loading || !amount || !accountId}>
+          {loading ? 'Saving…' : 'Log repayment'}
         </button>
       </div>
-      {error && <p className="phase-negative" role="alert">{error}</p>}
-    </div>
+    </form>
   );
 }
 
-// ── Single debt card ────────────────────────────────────────────────────────
-
-function DebtCard({ debt }: { debt: any }) {
-  const { currency } = useUIStore();
+function LoanRow({ debt, onOpen }: { debt: Loan; onOpen: (id: string) => void }) {
+  const currency = useUIStore(state => state.currency);
   const { masked } = useOwnerPreferences();
   const [showRepay, setShowRepay] = useState(false);
+  const paid = debt.original_amount_cents - debt.balance_remaining_cents;
+  const pct = debt.original_amount_cents > 0 ? Math.min(100, Math.round((paid / debt.original_amount_cents) * 100)) : 0;
+  const note = formatTransactionNote(debt.note, debt.borrower_name);
+  const date = debt.lent_at && new Date(debt.lent_at).toLocaleDateString('en-IN', { dateStyle: 'medium' });
 
-  const paidCents = debt.original_amount_cents - debt.balance_remaining_cents;
-  const pct = debt.original_amount_cents > 0
-    ? Math.min(100, Math.round((paidCents / debt.original_amount_cents) * 100))
-    : 0;
-  const isSettled = !!debt.settled_at;
-  const displayNote = formatTransactionNote(debt.note, debt.borrower_name);
-
-  return (
-    <div className={`rounded-2xl border p-4 flex flex-col gap-3 transition-all ${isSettled ? 'border-p-outline opacity-50' : 'border-p-outline bg-p-surface'}`}>
-      {/* Row: name + amount */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="font-semibold text-sm leading-tight truncate">{debt.borrower_name}</p>
-          {displayNote && (
-            <p className="text-xs text-p-text-sub mt-0.5 truncate">{displayNote}</p>
-          )}
-          {debt.lent_at && (
-            <p className="text-xs text-p-text-dim mt-0.5">
-              {new Date(debt.lent_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-            </p>
-          )}
-        </div>
-        <div className="text-right flex-shrink-0">
-          {isSettled ? (
-            <span className="flex items-center gap-1 text-p-mint text-xs font-semibold">
-              <CheckCircle2 size={13} /> Settled
-            </span>
-          ) : (
-            <>
-              <p className="font-bold text-p-primary mono-num text-sm">
-                {formatCurrency(debt.balance_remaining_cents, currency)}
-              </p>
-              <p className="text-[10px] text-p-text-dim mono-num">
-                of {formatCurrency(debt.original_amount_cents, currency)}
-              </p>
-            </>
-          )}
-        </div>
+  return <li className="loan-row">
+    <button type="button" onClick={() => onOpen(debt.id)} className="split-history-row">
+      <span className="phase-grow">
+        <strong>{debt.borrower_name}</strong>
+        <small>{[note, date].filter(Boolean).join(' · ')}</small>
+      </span>
+      {debt.settled_at ? <span className="phase-muted">Settled</span> :
+        <span className="phase-money">{formatCurrency(debt.balance_remaining_cents, currency, true)}
+          <small>of {formatCurrency(debt.original_amount_cents, currency, true)}</small>
+        </span>}
+      <ChevronRight size={16} aria-hidden="true" />
+    </button>
+    {!debt.settled_at && !masked && <>
+      <div className="phase-between">
+        <progress max="100" value={pct} aria-label={debt.borrower_name + ' repayment progress'} />
+        <button type="button" aria-expanded={showRepay} className="phase-link" onClick={() => setShowRepay(value => !value)}>
+          {showRepay ? 'Close form' : 'Log repayment'}
+        </button>
       </div>
-
-      {/* Progress bar */}
-      {!isSettled && !masked && (
-        <div className="w-full h-1 rounded-full bg-p-outline overflow-hidden">
-          <div
-            className="h-full bg-p-primary rounded-full transition-all duration-500"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      )}
-
-      {/* Actions */}
-      {!isSettled && !masked && (
-        <div className="flex gap-2">
-          <button
-            onClick={() => setShowRepay(v => !v)}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-2xl border border-p-outline text-xs font-semibold text-p-text-sub hover:text-p-text transition-colors"
-          >
-            {showRepay ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            Log Repayment
-          </button>
-        </div>
-      )}
-
-      {showRepay && !isSettled && !masked && (
-        <RepayForm debt={debt} onDone={() => setShowRepay(false)} />
-      )}
-    </div>
-  );
+      {showRepay && <RepayForm debt={debt} onDone={() => setShowRepay(false)} />}
+    </>}
+  </li>;
 }
 
-// ── Main exported section ───────────────────────────────────────────────────
-
-export default function LoansSection({ onOpen }: { onOpen?: (debt: string) => void }) {
-  const { data: debts, isLoading } = useDebts();
-  const { currency } = useUIStore();
-  useOwnerPreferences();
-  const [showSettled, setShowSettled] = useState(false);
-
+export default function LoansSection({ onOpen }: { onOpen: (debt: string) => void }) {
+  const { data = [], isLoading } = useDebts();
+  const currency = useUIStore(state => state.currency);
+  const debts: Loan[] = data;
   if (isLoading) return null;
 
-  const outstanding = debts?.filter((d: any) => d.direction > 0 && !d.settled_at && d.balance_remaining_cents > 0) ?? [];
-  const settled = debts?.filter((d: any) => d.direction > 0 && !!d.settled_at) ?? [];
-  const incoming = debts?.filter((d: any) => d.direction < 0) ?? [];
+  const outstanding = debts.filter(d => d.direction > 0 && !d.settled_at && d.balance_remaining_cents > 0);
+  const settled = debts.filter(d => d.direction > 0 && !!d.settled_at);
+  const incoming = debts.filter(d => d.direction < 0);
+  const totalOutstanding = outstanding.reduce((sum, debt) => sum + debt.balance_remaining_cents, 0);
 
-  // Hide the entire section when there are no debts at all
-  if (!outstanding.length && !settled.length && !incoming.length) return null;
-
-  const totalOutstanding = outstanding.reduce((s: number, d: any) => s + d.balance_remaining_cents, 0);
-
-  return (<>
-    {!!incoming.length && <details className="phase-card"><summary>Loans In</summary>
-      {incoming.map(debt => <button type="button" key={debt.id} className="split-history-row" onClick={() => onOpen?.(debt.id)}>
-        <span>{debt.borrower_name}</span><span>{debt.settled_at ? 'Settled' : formatCurrency(Math.abs(debt.balance_remaining_cents), currency)}</span>
-      </button>)}</details>}
-    {!!(outstanding.length || settled.length) && <div className="loans-panel p-card">
-      {/* Section header */}
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <HandCoins size={16} className="text-p-primary" />
-          <h2 className="text-base font-semibold text-p-text">Loans Out</h2>
-          {outstanding.length > 0 && (
-            <span className="text-[10px] font-bold text-p-primary bg-p-primary-dim border border-p-primary-border px-2 py-0.5 rounded-full">
-              {formatCurrency(totalOutstanding, currency)}
-            </span>
-          )}
-        </div>
-        {settled.length > 0 && (
-          <button
-            onClick={() => setShowSettled(v => !v)}
-            className="text-xs text-p-text-sub hover:text-p-primary font-semibold transition-colors"
-          >
-            {showSettled ? 'Hide settled' : `+${settled.length} settled`}
-          </button>
-        )}
+  return <>
+    {!!incoming.length && <details>
+      <summary>Loans received <ChevronDown size={16} aria-hidden="true" /></summary>
+      {incoming.map(debt => <button type="button" key={debt.id} className="split-history-row" onClick={() => onOpen(debt.id)}>
+        <span>{debt.borrower_name}</span>
+        <span>{debt.settled_at ? 'Settled' : formatCurrency(Math.abs(debt.balance_remaining_cents), currency, true)}</span>
+      </button>)}
+    </details>}
+    {!!(outstanding.length || settled.length) && <section className="loans-panel">
+      <div className="phase-header">
+        <HandCoins size={18} className="text-p-primary" aria-hidden="true" />
+        <h2 className="phase-grow">Loans given</h2>
+        {!!outstanding.length && <span className="phase-positive phase-money">{formatCurrency(totalOutstanding, currency, true)}</span>}
       </div>
-
-      {/* Outstanding loans */}
-      {outstanding.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-p-outline py-5 text-center">
-          <p className="text-sm text-p-text-sub">All loans settled 🎉</p>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          {outstanding.map((d: any) => (
-            <DebtCard key={d.id} debt={d} />
-          ))}
-        </div>
-      )}
-
-      {/* Settled loans (collapsed by default) */}
-      {showSettled && settled.length > 0 && (
-        <div className="mt-2.5 flex flex-col gap-2.5">
-          {settled.map((d: any) => (
-            <DebtCard key={d.id} debt={d} />
-          ))}
-        </div>
-      )}
-    </div>}
-  </>);
+      {outstanding.length ?
+        <ul>{outstanding.map(debt => <LoanRow key={debt.id} debt={debt} onOpen={onOpen} />)}</ul> :
+        <p className="phase-muted">All loans settled</p>}
+      {!!settled.length && <details>
+        <summary>Settled loans ({settled.length})</summary>
+        <ul>{settled.map(debt => <LoanRow key={debt.id} debt={debt} onOpen={onOpen} />)}</ul>
+      </details>}
+    </section>}
+  </>;
 }

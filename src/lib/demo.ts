@@ -23,7 +23,8 @@ export async function seedDemo() {
       ['debt-a', 'Asha', 45000], ['debt-b', 'Dev', 39000], ['debt-c', 'Kiran', 23000], ['debt-d', 'Mira', 17000],
       ['pay-a', 'Dina', -15000], ['pay-b', 'Nikhil', -30000],
     ] as const) {
-      await tx.execute('INSERT INTO debts (id,user_id,borrower_name,original_amount_cents,balance_remaining_cents,created_at) VALUES (?,?,?,?,?,?)', [id, demoOwnerId, name, Math.abs(amount), amount, iso]);
+      const original = id === 'debt-a' ? amount + 50000 : Math.abs(amount);
+      await tx.execute('INSERT INTO debts (id,user_id,borrower_name,original_amount_cents,balance_remaining_cents,created_at) VALUES (?,?,?,?,?,?)', [id, demoOwnerId, name, original, amount, iso]);
     }
     const rows = [
       ['lunch', 'expense', 12000, 'upi', 'food', null, 'Canteen [method:UPI]'],
@@ -33,6 +34,8 @@ export async function seedDemo() {
       ['allowance', 'income', 1500000, 'bank', null, null, 'Monthly deposit'],
       ['friend-food', 'expense', 15000, null, 'food', 'pay-a', 'Lunch share [friend-paid:pay-a]'],
       ['friend-movie', 'expense', 30000, null, 'fun', 'pay-b', 'Movie share [friend-paid:pay-b]'],
+      // Include the advance so the demo ledger can distinguish a repayment from borrowing.
+      ['advance', 'expense', 95000, 'bank', null, 'debt-a', 'Advance to Asha'],
     ];
     for (const [index, row] of rows.entries()) {
       const [id, type, amount, account, category, debt, note] = row;

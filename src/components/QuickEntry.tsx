@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, Delete } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, Delete, Wallet, PencilLine } from 'lucide-react';
 import './entry-design.css';
+import { useEntryViewport } from '../lib/hooks/useEntryViewport';
+import CategoryPicker from './CategoryPicker';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
@@ -34,7 +36,8 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
   const saving = useRef(false);
   const [error, setError] = useState('');
   const closeButton = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  useEntryViewport(panel);
   const focusReturn = useRef<HTMLElement | null>(null);
 
   const selectableAccounts = [...accounts].sort((a, b) => {
@@ -44,14 +47,13 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
   });
   const chosenAccount = accounts.find(account => account.id === draft.accountId);
   const accountId = chosenAccount?.id ?? selectableAccounts[0]?.id ?? '';
-  const accountTiles = selectableAccounts.slice(0, 3);
-  if (chosenAccount && !accountTiles.includes(chosenAccount)) accountTiles[accountTiles.length - 1] = chosenAccount;
   const ranked = rankCategories(categories, preferences.pinnedCategories, recent.data?.categories ?? []);
   const knownCategory = categories.find(category => category.id === draft.categoryId);
   const recentCategory = recent.data?.categories.find(id => categories.some(category => category.id === id));
   const categoryId = knownCategory?.id ?? recentCategory ?? '';
-  const categoryTiles = ranked.slice(0, 8);
-  if (knownCategory && !categoryTiles.includes(knownCategory)) categoryTiles[categoryTiles.length - 1] = knownCategory;
+  const selected = categories.find(category => category.id === categoryId);
+  const categoryTiles = ranked.slice(0, 4);
+  if (selected && !categoryTiles.includes(selected)) categoryTiles[categoryTiles.length - 1] = selected;
 
   const amount = parseMinorUnits(draft.amount);
   const visibleAmount = `${currency}${draft.amount}`;
@@ -111,7 +113,8 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
   return (
     <Dialog.Root open onOpenChange={open => { if (!open && !saving.current) closeQuickEntry(); }}>
       <Dialog.Portal>
-        <Dialog.Content className="phase-entry" ref={panel}
+        <Dialog.Overlay className="phase-overlay quick-overlay" />
+        <Dialog.Content className="phase-entry quick-entry" ref={setPanel}
           onOpenAutoFocus={event => {
             focusReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             event.preventDefault();
@@ -119,7 +122,7 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
           }}
           onCloseAutoFocus={event => { event.preventDefault(); focusReturn.current?.focus({ preventScroll: true }); }}
           onKeyDown={event => {
-            if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+            if (!panel?.contains(event.target as Node) || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
             if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return;
             if (keys.includes(event.key)) { event.preventDefault(); keypress(event.key); }
           }}>
@@ -131,47 +134,53 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
                 onClick={() => openAdvanced({ ...draft, accountId, categoryId })}>Advanced</button>
             </header>
             <Dialog.Description className="sr-only">Use the keypad and choose a category and payment account.</Dialog.Description>
-            <div className="phase-entry-amount">
-              <p className="phase-muted">Enter amount</p>
-              <output className="phase-money" aria-live="polite">{visibleAmount}</output>
-            </div>
-            <div className="phase-keypad" aria-label="Amount keypad">
-              {keys.map(key => <button key={key} type="button" aria-label={key === '.' ? 'Decimal point' : key} disabled={busy} onClick={() => keypress(key)}>
-                {key === 'Backspace' ? <Delete size={26} strokeWidth={1.7} aria-hidden="true" /> : key}
-              </button>)}
-            </div>
-            <section aria-labelledby="quick-category">
-              <h2 id="quick-category">Category</h2>
-              <div className="phase-four">
-                {categoryTiles.map(category => <button key={category.id} type="button" aria-pressed={category.id === categoryId} className="phase-tile"
-                  onClick={() => updateDraft({ categoryId: category.id })}><CategoryIcon name={category.name} icon={category.icon} id={category.id} /><span>{category.name}</span></button>)}
+            <div className="quick-scroll">
+              <div className="phase-entry-amount">
+                <output className="phase-money" aria-label="Expense amount" aria-live="polite" data-long={visibleAmount.length > 9}>{visibleAmount}</output>
               </div>
-              {ranked.length > 8 && <select className="phase-field mt-2" aria-label="All categories" value={categoryId} onChange={event => updateDraft({ categoryId: event.target.value })}>
-                <option value="">All categories</option>{ranked.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
-              </select>}
-              {!ranked.length && <p className="phase-muted">{categoriesLoading ? 'Loading categories…' : <Link to="/accounts" onClick={closeQuickEntry} className="phase-link">Set up categories</Link>}</p>}
-            </section>
-            <section aria-labelledby="quick-account">
-              <h2 id="quick-account">Payment account</h2>
-              <div className="phase-three">
-                {accountTiles.map(account => <button key={account.id} type="button" aria-pressed={account.id === accountId} className="phase-account"
-                  onClick={() => updateDraft({ accountId: account.id })}>{account.name}</button>)}
+              <section aria-labelledby="quick-category">
+                <div className="phase-between">
+                  <h2 id="quick-category">Category</h2>
+                  {!!ranked.length && <CategoryPicker categories={ranked} value={categoryId} onChange={id => updateDraft({ categoryId: id })}>
+                    <button type="button" className="phase-link" disabled={busy}>All categories <ChevronRight size={16} aria-hidden /></button>
+                  </CategoryPicker>}
+                </div>
+                <div className="phase-four">
+                  {categoryTiles.map(category => <button key={category.id} type="button" aria-pressed={category.id === categoryId} className="phase-tile"
+                    title={category.name ?? undefined} onClick={() => updateDraft({ categoryId: category.id })}>
+                    <CategoryIcon {...category} /><span>{category.name}</span>
+                  </button>)}
+                </div>
+                {!ranked.length ? <p className="phase-muted">{categoriesLoading ? 'Loading categories…' : <Link to="/accounts?manage=categories" onClick={closeQuickEntry} className="phase-link">Set up categories</Link>}</p>
+                  : !categoryId ? <p className="phase-muted">Choose a category to save.</p>
+                  : (selected?.name?.length ?? 0) > 9 && <p className="quick-selected">{selected?.name}</p>}
+              </section>
+              {accounts.length ? <label className="quick-line">
+                <Wallet size={18} aria-hidden /><span>Payment account</span>
+                <select aria-label="Payment account" value={accountId} onChange={event => updateDraft({ accountId: event.target.value })}>
+                  {selectableAccounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+                </select>
+                <ChevronDown size={16} aria-hidden />
+              </label> : <p className="phase-muted">{accountsLoading ? 'Loading accounts…' : <Link to="/accounts?panel=accounts" onClick={closeQuickEntry} className="phase-link">Set up an account</Link>}</p>}
+              <label className="quick-line">
+                <PencilLine size={18} aria-hidden />
+                <input type="text" maxLength={512} list="quick-merchants" autoComplete="off" placeholder="Add note (optional)"
+                  aria-label="Note" value={draft.note} onChange={event => updateDraft({ note: event.target.value })} />
+              </label>
+              <datalist id="quick-merchants">{suggestedNotes.map(([note]) => <option value={note} key={note} />)}</datalist>
+              <div className="phase-entry-footer">
+                <details className="quick-entry-details">
+                  <summary className="phase-link">{draft.method ? 'Payment method · ' + draft.method : 'Add payment method'}</summary>
+                  <input className="phase-field" maxLength={40} aria-label="Payment method" placeholder="e.g. UPI or card" value={draft.method}
+                    onChange={event => updateDraft({ method: event.target.value })} />
+                </details>
+                <button type="button" className="phase-link" disabled={busy} onClick={() => { update({ draft: undefined }); closeQuickEntry(); }}>Discard draft</button>
               </div>
-              {accounts.length > 3 && <select className="phase-field mt-2" aria-label="All payment accounts" value={accountId} onChange={event => updateDraft({ accountId: event.target.value })}>
-                {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
-              </select>}
-              {!accounts.length && <p className="phase-muted">{accountsLoading ? 'Loading accounts…' : <Link to="/accounts?panel=accounts" onClick={closeQuickEntry} className="phase-link">Set up an account</Link>}</p>}
-            </section>
-            <input type="text" maxLength={512} className="phase-field quick-entry-note" list="quick-merchants" autoComplete="off" placeholder="Add note (optional)"
-              aria-label="Note" value={draft.note} onChange={event => updateDraft({ note: event.target.value })} />
-            <datalist id="quick-merchants">{suggestedNotes.map(([note]) => <option value={note} key={note} />)}</datalist>
-            <div className="phase-entry-footer">
-              <details className="quick-entry-details">
-                <summary className="phase-link">{draft.method ? 'Payment method · ' + draft.method : 'Add payment method'}</summary>
-                <input className="phase-field" maxLength={40} aria-label="Payment method" placeholder="e.g. UPI or card" value={draft.method}
-                  onChange={event => updateDraft({ method: event.target.value })} />
-              </details>
-              <button type="button" className="phase-link" disabled={busy} onClick={() => { update({ draft: undefined }); closeQuickEntry(); }}>Discard draft</button>
+              <div className="phase-keypad" aria-label="Amount keypad">
+                {keys.map(key => <button key={key} type="button" aria-label={key === '.' ? 'Decimal point' : key} disabled={busy} onClick={() => keypress(key)}>
+                  {key === 'Backspace' ? <Delete size={26} strokeWidth={1.7} aria-hidden="true" /> : key}
+                </button>)}
+              </div>
             </div>
             <div className="quick-entry-actions">
               {error && <p className="phase-negative" role="alert">{error}</p>}
@@ -185,4 +194,3 @@ export default function QuickEntry({ request }: { request: Partial<ExpenseDraft>
     </Dialog.Root>
   );
 }
-

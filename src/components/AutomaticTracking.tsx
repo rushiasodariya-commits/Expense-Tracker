@@ -22,13 +22,15 @@ const errors: Record<string, string> = {
   inbox_or_storage: 'The device could not finish reading or saving the inbox. The next scan resumes at the saved checkpoint.',
 };
 
-const formatTime = (value: number) => value ? new Date(value).toLocaleString() : 'No completed scan';
+const formatTime = (value: number) => value ? new Date(value).toLocaleString(undefined, {
+  day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+}) : 'No completed scan';
 
 export default function AutomaticTracking() {
   const owner = useOwnerStore(state => state.owner);
   const client = useQueryClient();
   const { status, sms, tracking } = useTrackingStatus();
-  const { attention, queued, synced } = useInboxSummary();
+  const { attention, queued, synced, inbox } = useInboxSummary();
   const { data: accounts = [] } = useAccounts();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -75,25 +77,24 @@ export default function AutomaticTracking() {
       <Link to="/accounts" className="phase-icon-button" aria-label="Back to Accounts & Settings"><ArrowLeft size={20} /></Link>
       <h1>SMS Synchronization</h1>
     </header>
-    <section className="phase-card tracking-status" aria-label="Synchronization status">
+    <section className="tracking-status" aria-label="Synchronization status">
       <div className="tracking-status-line">
-        <span className="settings-icon"><MessageSquare size={20} aria-hidden="true" /></span>
+        <span className={status.active ? 'phase-positive' : 'phase-muted'}><MessageSquare size={20} aria-hidden="true" /></span>
         <div role="status"><h2>{status.label}</h2><p className="phase-muted">{status.description}</p></div>
       </div>
       {nativeAndroid && <>
-        <p className="phase-muted">Expense Tracker reads HDFC transaction alerts on this device and sends extracted transaction details to your review inbox.</p>
         <label className="tracking-switch-row">
           <span className="settings-link-copy"><strong>Automatic synchronization</strong>
-            <small>Scan new messages when you open the app and periodically in the background.</small></span>
+            <small>Read HDFC alerts on this device at launch and in the background. Send transaction details to your inbox for review.</small></span>
           <input type="checkbox" role="switch" aria-label="Automatic synchronization" className="tracking-switch"
             disabled={busy || !state || !state.permission && !state.enabled} checked={state?.enabled ?? false}
             onChange={event => void run(() => smsSync.configure({ owner, enabled: event.target.checked }))} />
         </label>
-        <dl className="phase-muted grid gap-2">
-          <div><dt>SMS permission</dt><dd>{state ? state.permission ? 'Granted' : 'Not granted' : 'Checking'}</dd></div>
-          <div><dt>Last successful synchronization</dt><dd>{formatTime(Math.max(state?.lastUpload ?? 0, state?.lastScan ?? 0))}</dd></div>
-          <div><dt>Recently synchronized</dt><dd>{state?.uploaded ?? 0}</dd></div>
-          <div><dt>Pending synchronization</dt><dd>{(state?.queued ?? 0) + queued.length}</dd></div>
+        <dl className="tracking-metrics">
+          <div><dt>SMS permission</dt><dd className={state?.permission ? 'phase-positive' : ''}>{state ? state.permission ? 'Granted' : 'Not granted' : sms.isError ? 'Unavailable' : 'Checking'}</dd></div>
+          <div><dt>Last successful sync</dt><dd>{state ? formatTime(Math.max(state.lastUpload, state.lastScan)) : '—'}</dd></div>
+          <div><dt>Recently synced</dt><dd>{state?.uploaded ?? '—'}</dd></div>
+          <div><dt>Waiting to sync</dt><dd>{state ? state.queued + queued.length : '—'}</dd></div>
         </dl>
         <div className="tracking-actions">
           {!state?.permission && <button type="button" className="phase-chip" disabled={busy || !state}
@@ -117,7 +118,8 @@ export default function AutomaticTracking() {
       </label>}
     </section>
     {inboxAvailable && <section className="settings-group" aria-label="Transactions requiring review">
-      <SettingsRow icon={Inbox} to="/inbox" title="Transaction Inbox" summary={attention + ' awaiting review'} />
+      <SettingsRow icon={Inbox} to="/inbox" title="Transaction Inbox" summary={inbox.isError ? 'Open Inbox to retry sync' :
+        inbox.isPending ? 'Checking payments…' : attention + ' awaiting review'} />
     </section>}
     {nativeAndroid && <SmsHistoryImport key={owner + ':' + !!state?.permission} owner={owner}
       permitted={!!state?.permission} accounts={preferences?.accounts ?? {}} onAccepted={applyStatus} />}
