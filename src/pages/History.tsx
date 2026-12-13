@@ -1,13 +1,15 @@
+import './history.css';
+import * as Dialog from '@radix-ui/react-dialog';
 import { useMemo, useState } from 'react';
-import { CalendarDays, Ellipsis, FileSpreadsheet, ListChecks, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { dateRanges, getRangeWindow, type DateRange } from '../lib/analyticsRange';
+import { CalendarDays, Ellipsis, FileSpreadsheet, ListChecks, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { dateRanges, getRangeWindow, shiftCalendarDay, type DateRange } from '../lib/analyticsRange';
 import { useLedgerToday } from '../lib/hooks/useAnalyticsData';
 import DateRangePicker from '../components/DateRangePicker';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { powerSync } from '../lib/powersync/db';
 import { useAccounts, useCategories } from '../lib/hooks/queries';
-import { bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, withSmsBadge, type HistoryRow, type LogicalPosting } from '../lib/transactions';
+import { postingTitle, bulkEdit, groupPostings, moveToTrash, postingSelect, refreshLedger, withSmsBadge, type HistoryRow, type LogicalPosting } from '../lib/transactions';
 import { localDate, parseMinorUnits, PERSONAL_INCOME, PERSONAL_SPEND, readNote, SIGNED_SPEND } from '../lib/ledger';
 import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { useUIStore } from '../stores/useUIStore';
@@ -27,8 +29,8 @@ const noFilters = {
 type Filters = typeof noFilters;
 const groupFilters = ['Transfer', 'Payment split', 'Shared expense', 'Single'];
 const types = ['Expense', 'Income', 'Transfer', 'Settlement', 'Refund', 'Shared expense', 'Loan', 'Write-off', 'Adjustment'];
-const quickTypes = [['', 'All'], ['Expense', 'Expenses'], ['Income', 'Income'], ['Shared expense', 'Split'],
-  ['Transfer', 'Transfers'], ['Loan', 'Loans'], ['Settlement', 'Settlements'], ['SMS', 'SMS Imported']];
+const quickTypes = [['', 'All'], ['Expense', 'Expenses'], ['Income', 'Income'], ['Shared expense', 'Split']];
+const filterLabels: Record<string, string> = { Transfer: 'Transfers', Loan: 'Loans', Settlement: 'Settlements', SMS: 'SMS Imported' };
 const statementTypes = ['Unresolved', 'Reimbursement', 'Reversal', 'Savings movement', 'Investment movement',
   'Money lent', 'Money borrowed', 'Loan repayment', 'Verification', 'Gift'];
 const PAGE_SIZE = 35;
@@ -79,7 +81,7 @@ function matches(group: LogicalPosting, filters: Filters) {
   return group.legs.some(row => {
     const { text, fields } = readNote(row.note);
     return compareText(text, filters.note) || compareText(fields.merchant?.join(' '), filters.note) ||
-      compareText(fields['stmt-name']?.[0], filters.note);
+      compareText(fields['stmt-name']?.[0], filters.note) || compareText(row.category_name, filters.note);
   })
     && group.legs.some(row => !filters.account || row.account_id === filters.account)
     && group.legs.some(row => !filters.category || row.category_id === filters.category)
@@ -139,9 +141,15 @@ export default function History() {
     return (window.startDay ?? '') === filters.from && window.endDay === filters.to;
   })?.value;
 
+  const extraType = !quickTypes.some(([type]) => type === filters.type);
+  const constraints = Object.keys(noFilters).filter(key => !['note', 'from', 'to', 'type'].includes(key)
+    && filters[key as keyof Filters] !== noFilters[key as keyof Filters]);
+  const activeCount = constraints.length + Number(extraType) + Number(!period);
+  const formattedDay = (value: string) => new Date(value + 'T12:00:00').toLocaleDateString('en-GB', { dateStyle: 'medium' });
+
   function changePeriod(value: DateRange) {
     const window = getRangeWindow(value, 0, today);
-    update({ ...filters, from: window.startDay ?? '', to: window.endDay });
+    update({ ...filters, from: window.startDay ?? '', to: value === 'all' ? '' : window.endDay });
   }
 
   function toggleSelection() {
@@ -198,7 +206,8 @@ export default function History() {
 
   return <div className="phase-page phase-history">
     <header className="phase-header history-header">
-      <h1>History</h1>
+      <h1 className="phase-grow">History</h1>
+      {!showTrash && <DateRangePicker value={period} onChange={changePeriod} onCustom={() => setFiltersOpen(true)} />}
       <button type="button" className="phase-icon-button" aria-label="More transaction actions"
         aria-expanded={actionsOpen} aria-controls="history-actions" onClick={() => setActionsOpen(open => !open)}><Ellipsis size={20} aria-hidden="true" /></button>
     </header>
@@ -208,38 +217,68 @@ export default function History() {
       {!showTrash && <button type="button" className="phase-chip" onClick={toggleSelection}><ListChecks size={16} aria-hidden="true" />{selectionMode ? 'Done selecting' : 'Select transactions'}</button>}
       <button type="button" className="phase-chip" onClick={() => { setShowTrash(!showTrash); setActionsOpen(false); }}><Trash2 size={16} aria-hidden="true" />{showTrash ? 'Transactions' : 'Trash'}</button>
     </div>
-    {day && <p className="phase-muted">Showing transactions for {day}</p>}
     {showTrash ? <><button type="button" className="phase-chip" onClick={() => setShowTrash(false)}>Back to transactions</button><TrashPanel /></> : <>
-      <div className="phase-card history-toolbar">
+      <div className="history-toolbar">
         <div className="history-search">
           <label className="history-search-field">
-            <Search size={17} aria-hidden="true" /><span className="sr-only">Search notes or merchants</span>
+            <Search size={17} aria-hidden="true" /><span className="sr-only">Search notes, merchants or categories</span>
             <input className="phase-field" type="search" placeholder="Search transactions" value={filters.note}
               onChange={event => update({ ...filters, note: event.target.value })} />
           </label>
-          <button type="button" className="phase-chip history-filter-button" aria-expanded={filtersOpen} aria-controls="history-filters"
-            onClick={() => setFiltersOpen(open => !open)}><SlidersHorizontal size={17} aria-hidden="true" /> Filters</button>
+          <button type="button" id="history-filter-trigger" className="history-filter-button" aria-haspopup="dialog"
+            onClick={() => setFiltersOpen(true)}><SlidersHorizontal size={18} aria-hidden /> Filters{activeCount ? ` (${activeCount})` : ''}</button>
         </div>
-        <DateRangePicker value={period} onChange={changePeriod} />
-        <div className="split-filters" role="group" aria-label="Transaction types">
-          {quickTypes.map(([value, label]) => <button type="button" className="phase-chip" key={value} aria-pressed={filters.type === value}
+        <div className="history-types" role="group" aria-label="Transaction types">
+          {quickTypes.map(([value, label]) => <button type="button" key={value} aria-pressed={filters.type === value}
             onClick={() => update({ ...filters, type: value })}>{label}</button>)}
         </div>
-        <div className="history-filters" id="history-filters" hidden={!filtersOpen}>
-          <div className="phase-form-grid">
+        {activeCount > 0 && <div className="history-constraints">
+          <button type="button" onClick={() => setFiltersOpen(true)}>
+            {[extraType && (filterLabels[filters.type] ?? filters.type), !period && (filters.from === filters.to ? formattedDay(filters.from)
+              : [filters.from ? formattedDay(filters.from) : 'Start', filters.to ? formattedDay(filters.to) : 'Latest'].join(' – ')),
+              constraints.length > 0 && constraints.map(key => key === 'sort' ? filters.sort + ' first' : key).join(', ')].filter(Boolean).join(' · ')}
+          </button>
+          <button type="button" className="phase-link" onClick={() => update({ ...noFilters, note: filters.note })}>Clear</button>
+        </div>}
+        <Dialog.Root open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <Dialog.Portal>
+        <Dialog.Overlay className="phase-overlay" />
+        <Dialog.Content className="phase-dialog history-filters" onCloseAutoFocus={event => {
+          event.preventDefault();
+          document.getElementById('history-filter-trigger')?.focus({ preventScroll: true });
+        }}>
+          <div className="phase-between">
+            <Dialog.Title>Filters</Dialog.Title>
+            <Dialog.Close className="phase-icon-button" aria-label="Close filters"><X size={19} /></Dialog.Close>
+          </div>
+          <Dialog.Description className="sr-only">Filter and sort transactions. Results update as you make changes.</Dialog.Description>
+          <div className="phase-form-grid history-filter-scroll">
+            {select('type', 'Type', [['', 'Any type'], ...(statementImportEnabled ? [...types, ...statementTypes, 'SMS'] : [...types, 'SMS'])
+              .map(type => [type, filterLabels[type] ?? type] as [string, string])])}
             {select('sort', 'Sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ...(!masked ? [['largest', 'Largest'], ['smallest', 'Smallest']] as Array<[string, string]> : [])])}
             {!masked && <>{input('min', 'Minimum amount')}{input('max', 'Maximum amount')}</>}
+            <label className="phase-full-width">Calendar month<input className="phase-field" type="month" aria-label="Calendar month"
+              value={filters.from.endsWith('-01') && filters.to && shiftCalendarDay(filters.to, 1).endsWith('-01') && filters.from.slice(0,7) === filters.to.slice(0,7) ? filters.from.slice(0,7) : ''}
+              onChange={event => {
+                const key = event.target.value;
+                const [year, month] = key.split('-').map(Number);
+                const last = key ? new Date(Date.UTC(year, month, 0)).toISOString().slice(0,10) : '';
+                update({ ...filters, from: key ? key + '-01' : '', to: last });
+              }} /></label>
             {input('from', 'From date', 'date')}{input('to', 'Through date', 'date')}
             {select('category', 'Category', [['', 'Any category'], ...categories.map(row => [row.id, row.name] as [string, string])])}
             {select('account', 'Account', [['', 'Any account'], ...accounts.map(row => [row.id, row.name] as [string, string])])}
-            {select('type', 'Type', [['', 'Any type'], ...(statementImportEnabled ? [...types, ...statementTypes, 'SMS'] : [...types, 'SMS'])
-              .map(type => [type, type] as [string, string])])}
             {select('group', 'Group', [['', 'Any group'], ...groupFilters.map(type => [type, type] as [string, string])])}
             {input('friend', 'Friend')}{input('tag', 'Tag')}{input('method', 'Payment method')}
+            {filters.from && filters.to && filters.from > filters.to && <p role="alert" className="phase-full-width phase-negative">The end date must be on or after the start date.</p>}
           </div>
-          <div className="phase-actions"><button type="button" className="phase-chip" onClick={() => update(noFilters)}>Clear filters</button>
-            <button type="button" className="phase-chip" onClick={() => setFiltersOpen(false)}>Done</button></div>
-        </div>
+          <div className="phase-between history-filter-actions">
+            <button type="button" className="phase-link" onClick={() => update(noFilters)}>Clear filters</button>
+            <Dialog.Close type="button" className="phase-save">Show results ({sorted.length})</Dialog.Close>
+          </div>
+        </Dialog.Content>
+        </Dialog.Portal>
+        </Dialog.Root>
         {selectionMode && <div className="phase-actions" aria-label="Selection actions">
           <span className="phase-muted" role="status">{selected.length} selected</span>
           <button type="button" className="phase-chip" onClick={toggleSelection}>Done selecting</button>
@@ -250,7 +289,7 @@ export default function History() {
       {action && <div className="phase-card">
         <h2>{action === 'delete' ? 'Confirm moving to Trash' : 'Confirm bulk change'}</h2>
         <p>{selected.length} selected transactions. Linked postings are handled together.</p>
-        <ul className="phase-muted">{sorted.filter(group => selected.includes(group.id)).slice(0, 8).map(group => <li key={group.id}>{group.title}</li>)}</ul>
+        <ul className="phase-muted">{sorted.filter(group => selected.includes(group.id)).slice(0, 8).map(group => <li key={group.id}>{postingTitle(group)}</li>)}</ul>
         {action === 'edit' && <div className="phase-form-grid mt-2">
           <label>Category<select className="phase-field" value={category} onChange={event => setCategory(event.target.value)}>
             <option value="">Keep category</option>{categories.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}</select></label>
@@ -268,12 +307,12 @@ export default function History() {
         </div> : null}
       {[...visibleDays].map(([day, groups]) => {
         const subtotal = dayTotals(totals.get(day) ?? []);
-        return <section className="phase-card history-day" key={day || 'amount'}>
-          {!!day && <div className="phase-between history-day-header"><h2>{new Date(day + 'T12:00:00').toLocaleDateString('en-GB', { dateStyle: 'medium' })}</h2>
+        return <section className="history-day" key={day || 'amount'}>
+          {!!day && <div className="phase-between history-day-header"><h2>{day === localDate(today) ? 'Today' : day === shiftCalendarDay(localDate(today), -1) ? 'Yesterday' : formattedDay(day)}</h2>
             {!masked && <span className="phase-muted">{formatCurrency(subtotal.income, currency, true)} in · {formatCurrency(subtotal.expense, currency, true)} spent</span>}</div>}
           {groups.map(group => <div className="flex items-center gap-2" key={group.id}>
             {selectionMode && <label className="phase-icon-button"><input type="checkbox" disabled={!group.editable} checked={selected.includes(group.id)}
-              aria-label={'Select ' + group.title} onChange={event => setSelected(event.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))} /></label>}
+              aria-label={'Select ' + postingTitle(group)} onChange={event => setSelected(event.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))} /></label>}
             <PostingRow group={group} currency={currency} onOpen={() => setDetail(group)} />
           </div>)}
         </section>;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useOwnerStore } from '../ownerPreferences';
 import { powerSync } from '../powersync/db';
 import { analyticsDateFilter, shiftCalendarDay, type RangeWindow } from '../analyticsRange';
 import { ledgerDayStart, ledgerTimezone, localDate, PERSONAL_SPEND, SIGNED_SPEND } from '../ledger';
@@ -30,78 +31,60 @@ export function useLedgerToday() {
   return ledgerDayStart(today);
 }
 
-interface CategorySpend {
-  category: string;
-  icon: string | null;
-  total: number;
-}
-
-export function useCategorySpend(window: RangeWindow, enabled: boolean) {
-  const dates = analyticsDateFilter(window);
-  return useQuery({
-    enabled,
-    queryKey: ['analytics', 'categorySpend', window.startUtc, window.endUtc],
-    queryFn: () => powerSync.getAll<CategorySpend>(
-      `SELECT COALESCE(c.name,'Uncategorized') as category, c.icon as icon, SUM(${SIGNED_SPEND}) as total
-       FROM transactions t
-       LEFT JOIN categories c ON t.category_id = c.id
-       WHERE ${PERSONAL_SPEND} AND ${dates.sql}
-       GROUP BY COALESCE(c.name,'Uncategorized')
-       ORDER BY total DESC`, dates.values
-    ),
-  });
-}
-
 interface SpendEntry {
   occurred_at: string;
   category: string;
   amount_cents: number;
 }
 
-const dayLabel = new Intl.DateTimeFormat('en-US', { timeZone: ledgerTimezone, month: 'short', day: 'numeric' });
-const dayYearLabel = new Intl.DateTimeFormat('en-US', { timeZone: ledgerTimezone, month: 'short', day: 'numeric', year: '2-digit' });
+const dayLabel = new Intl.DateTimeFormat('en-GB', { timeZone: ledgerTimezone, month: 'short', day: 'numeric' });
+const dayYearLabel = new Intl.DateTimeFormat('en-GB', { timeZone: ledgerTimezone, month: 'short', day: 'numeric', year: '2-digit' });
 
-export function useSpendTrends(window: RangeWindow, enabled: boolean) {
+export interface TrendPoint {
+  date: string;
+  label: string;
+  amounts: Map<string, number>;
+  total: number;
+}
+
+export function useSpendTrends(window: RangeWindow) {
   const dates = analyticsDateFilter(window);
+  const owner = useOwnerStore(state => state.owner);
   return useQuery({
-    enabled,
-    queryKey: ['analytics', 'spendTrends', window.startUtc, window.endUtc],
+    enabled: !!owner,
+    queryKey: ['analytics', 'spendTrends', owner, window.startUtc, window.endUtc],
     queryFn: async () => {
+      // The same category IDs as the report keep renamed categories and user colors linked.
       const entries = await powerSync.getAll<SpendEntry>(
-        `SELECT t.occurred_at, 'category:' || COALESCE(c.name,'Uncategorized') as category, ${SIGNED_SPEND} as amount_cents
+        `SELECT t.occurred_at, COALESCE(t.category_id,'') as category, ${SIGNED_SPEND} as amount_cents
          FROM transactions t
-         LEFT JOIN categories c ON t.category_id = c.id
-         WHERE ${PERSONAL_SPEND} AND ${dates.sql}`, dates.values
+         WHERE t.user_id=? AND ${PERSONAL_SPEND} AND ${dates.sql}`, [owner, ...dates.values]
       );
-      const categories = [...new Set(entries.map(entry => entry.category))];
-      const amounts = new Map<string, Record<string, number>>();
+      const amounts = new Map<string, Map<string, number>>();
       for (const entry of entries) {
         const day = localDate(new Date(entry.occurred_at));
-        const totals = amounts.get(day) ?? {};
-        totals[entry.category] = (totals[entry.category] ?? 0) + entry.amount_cents;
+        const totals = amounts.get(day) ?? new Map<string, number>();
+        totals.set(entry.category, (totals.get(entry.category) ?? 0) + entry.amount_cents);
         amounts.set(day, totals);
       }
-      const blank = Object.fromEntries(categories.map(category => [category, 0]));
       const firstDay = window.startDay ?? [...amounts.keys()].sort()[0];
-      const daily = [];
-      for (let day = firstDay; day && day <= window.endDay; day = shiftCalendarDay(day, 1)) {
-        daily.push({ date: day, amounts: { ...blank, ...amounts.get(day) } });
-      }
-
       const label = firstDay?.slice(0, 4) === window.endDay.slice(0, 4) ? dayLabel : dayYearLabel;
-      const weekly = [];
-      for (let index = 0; index < daily.length; index += 7) {
-        const days = daily.slice(index, index + 7);
-        const start = days[0].date;
-        const end = days[days.length - 1].date;
-        const totals = { ...blank };
-        for (const day of days) {
-          for (const category of categories) totals[category] += day.amounts[category];
+      const daily: TrendPoint[] = [];
+      const weekly: TrendPoint[] = [];
+      for (let date = firstDay; date && date <= window.endDay; date = shiftCalendarDay(date, 1)) {
+        const today = amounts.get(date) ?? new Map<string, number>();
+        const total = [...today.values()].reduce((sum, value) => sum + value, 0);
+        if (daily.length % 7 === 0) {
+          const end = shiftCalendarDay(date, 6);
+          const range = label.formatRange(ledgerDayStart(date), ledgerDayStart(end > window.endDay ? window.endDay : end));
+          weekly.push({ date, label: range, amounts: new Map(), total: 0 });
         }
-        const startLabel = label.format(ledgerDayStart(start));
-        weekly.push({ week: start, label: startLabel, rangeLabel: `${startLabel} - ${label.format(ledgerDayStart(end))}`, ...totals });
+        daily.push({ date, label: label.format(ledgerDayStart(date)), amounts: today, total });
+        const week = weekly[weekly.length - 1];
+        week.total += total;
+        for (const [id, amount] of today) week.amounts.set(id, (week.amounts.get(id) ?? 0) + amount);
       }
-      return { categories, daily: daily.map(({ date, amounts }) => ({ date, ...amounts })), weekly };
+      return { daily, weekly };
     },
   });
 }

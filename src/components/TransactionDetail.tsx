@@ -4,7 +4,7 @@ import { X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatCurrency } from '../lib/utils';
 import { localDate, parseMinorUnits, readNote } from '../lib/ledger';
-import { isRefundablePosting, moveToTrash, recordRefund, refreshLedger, type LogicalPosting } from '../lib/transactions';
+import { postingTitle, isRefundablePosting, moveToTrash, recordRefund, refreshLedger, type LogicalPosting } from '../lib/transactions';
 import { useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { useUIStore } from '../stores/useUIStore';
 import { Link } from 'react-router-dom';
@@ -90,8 +90,8 @@ export default function TransactionDetail({ group, onClose, onEdit }: { group: L
   return (
     <Dialog.Root open onOpenChange={open => { if (!open && !deleting) onClose(); }}>
       <Dialog.Portal><Dialog.Overlay className="phase-overlay" />
-        <Dialog.Content className="phase-dialog">
-          <div className="phase-header"><Dialog.Title className="phase-grow">{group.title}</Dialog.Title><Dialog.Close aria-label="Close details" className="phase-icon-button"><X size={19} /></Dialog.Close></div>
+        <Dialog.Content className="phase-dialog transaction-detail">
+          <div className="phase-header"><Dialog.Title className="phase-grow">{postingTitle(group)}</Dialog.Title><Dialog.Close aria-label="Close details" className="phase-icon-button"><X size={19} /></Dialog.Close></div>
           <Dialog.Description className="phase-muted">{group.type} · {localDate(new Date(row.occurred_at))}</Dialog.Description>
           {fields['stmt-name'] && !!text && text !== group.title && <p className="phase-muted">{text}</p>}
           <p className="phase-money text-xl">{money(bill?.amount ?? group.amount)}</p>
@@ -130,6 +130,7 @@ export default function TransactionDetail({ group, onClose, onEdit }: { group: L
             <span>{[leg.account_name ?? (group.id.startsWith('planning:') ? 'Personal share' : 'Account'), leg.category_name, leg.friend].filter(Boolean).join(' · ')}</span>
             <span className="phase-money">{money(leg.amount_cents)}</span>
           </div>)}
+          {!!fields.merchant?.[0] && fields.merchant[0] !== postingTitle(group) && <p className="phase-muted">Merchant · {fields.merchant[0]}</p>}
           {fields.method?.length ? <p className="phase-muted">Payment method · {fields.method.join(', ')}</p> : null}
           {fields.tag?.length ? <p className="phase-muted">Tags · {fields.tag.join(', ')}</p> : null}
           <div className="phase-actions">

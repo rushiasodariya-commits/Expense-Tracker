@@ -50,9 +50,13 @@ export function useBudgetMetrics(budgetId: string | null) {
          FROM transactions t WHERE ${PERSONAL_SPEND}
          AND julianday(t.occurred_at) >= julianday(?) AND julianday(t.occurred_at) < julianday(?) GROUP BY t.category_id`, [start, end]);
       const modifiers = new Map(links.map(link => [link.category_id, link.modifier]));
-      const spent = amounts.reduce((sum, row) => sum + weightedBudgetAmount(row.amount, links.length ? modifiers.get(row.category_id ?? '') ?? 0 : 1), 0);
+      const contributions = amounts.map(row => {
+        const weight = links.length ? modifiers.get(row.category_id ?? '') ?? 0 : 1;
+        return { ...row, weight, counted: weightedBudgetAmount(row.amount, weight) };
+      });
+      const spent = contributions.reduce((sum, row) => sum + row.counted, 0);
       const target = budget?.target_amount_cents ?? 0;
-      return { target, spent, safeToSpend: target - spent };
+      return { target, spent, safeToSpend: target - spent, contributions };
     },
   });
 }

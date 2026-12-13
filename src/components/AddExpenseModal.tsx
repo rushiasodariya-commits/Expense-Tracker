@@ -4,9 +4,10 @@ import { useController, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
-  X, Camera, Loader2, ArrowDownRight, ArrowUpRight, ArrowLeftRight, Plus, Users
+  X, Camera, Loader2, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Plus, Users,
+  Wallet, CalendarDays, Layers, StickyNote, ChevronRight, Tag, HandCoins, Store, User
 } from 'lucide-react';
-import { extractSplitGroupId, formatTransactionNote } from '../lib/utils';
+import { extractSplitGroupId, formatTransactionNote, formatCurrency } from '../lib/utils';
 import { powerSync } from '../lib/powersync/db';
 import { useAccounts, useCategories, useReceiptPresets } from '../lib/hooks/queries';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
@@ -14,13 +15,17 @@ import { useUIStore } from '../stores/useUIStore';
 import { getExpenseOwner } from '../lib/supabase/client';
 import { localDate, parseMinorUnits, readNote, writeNote } from '../lib/ledger';
 import { insertPosting, moveToTrash, refreshLedger, savePosting, validatePostingReferences, type Posting } from '../lib/transactions';
-import { getOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
+import { getOwnerPreferences, useOwnerPreferences, useOwnerStore } from '../lib/ownerPreferences';
 import { containsVerification, normalizeMerchant } from '../lib/automation';
 import { confirmImports, duplicateFor } from '../lib/automationStore';
 import { insertReceipt, prepareReceipt } from '../lib/planning/receipts';
 import { v4 as uuidv4 } from 'uuid';
 import { scanReceiptImage } from '../lib/ocr/receiptScanner';
-import { getCategoryIcon } from '../lib/constants';
+import { EntryDialog } from './EntryDialog';
+import CategoryPicker from './CategoryPicker';
+import { CategoryIcon } from './PhaseUI';
+import { useRecentGroups } from '../lib/hooks/useLedger';
+import { rankCategories } from '../lib/quickCategories';
 import SplitFields from './SplitFields';
 import { newSplit, splitDraft, splitEntry } from '../lib/planning/splitDraft';
 import { saveSplit } from '../lib/planning/splits';
@@ -31,7 +36,7 @@ import './split-expenses.css';
 // ─── Schemas ────────────────────────────────────────────────────────────────
 
 const expenseSchema = z.object({
-  amount: z.number().min(0.01, 'Amount must be greater than 0'),
+  amount: z.number({ error: 'Enter an amount.' }).min(0.01, 'Amount must be greater than 0'),
   type: z.enum(['expense', 'income']),
   // account_id is optional here — validated manually when not in split mode
   account_id: z.string().optional(),
@@ -47,7 +52,7 @@ const expenseSchema = z.object({
 }, { message: 'Borrower name required for loans', path: ['borrower_name'] });
 
 const transferSchema = z.object({
-  amount: z.number().min(0.01, 'Amount must be greater than 0'),
+  amount: z.number({ error: 'Enter an amount.' }).min(0.01, 'Amount must be greater than 0'),
   from_account_id: z.string().min(1, 'Source account is required'),
   to_account_id: z.string().min(1, 'Destination account is required'),
   note: z.string().optional(),
@@ -71,6 +76,8 @@ export default function AddExpenseModal({
 }) {
   const { data: accounts } = useAccounts();
   const { data: categories } = useCategories();
+  const { pinnedCategories } = useOwnerPreferences();
+  const recent = useRecentGroups();
   const { data: presets } = useReceiptPresets();
   const queryClient = useQueryClient();
   const { currency, defaultAccountId, editingTransactionId, setEditingTransactionId } = useUIStore();
@@ -166,7 +173,7 @@ export default function AddExpenseModal({
     },
   });
 
-  const [txType, isLoan, watchedAmount] = useWatch({ control, name: ['type', 'is_loan', 'amount'] });
+  const [isLoan, watchedAmount] = useWatch({ control, name: ['is_loan', 'amount'] });
   const { field: categoryField } = useController({ control, name: 'category_id', defaultValue: '' });
   const selectedCategory = categoryField.value;
 
@@ -331,23 +338,23 @@ export default function AddExpenseModal({
 
       // Validate total amount
       if (!formValues.amount || formValues.amount <= 0) {
-        alert('Please enter a valid total amount.');
+        setFormError('Please enter a valid total amount.');
         return;
       }
       // Validate note
       if (!formValues.note) {
-        alert('A note is required for the split payment.');
+        setFormError('A note is required for the split payment.');
         return;
       }
       // Validate all legs have account + amount
       const invalidLeg = splitLegs.find(l => !l.accountId || parseMinorUnits(l.amount) === null);
       if (invalidLeg) {
-        alert('Every split leg must have an account selected and a valid amount.');
+        setFormError('Every split leg must have an account selected and a valid amount.');
         return;
       }
       // Validate amounts sum to total
       if (splitLegs.reduce((sum, leg) => sum + (parseMinorUnits(leg.amount) ?? 0), 0) !== parseMinorUnits(String(formValues.amount))) {
-        alert(
+        setFormError(
           splitRemainder > 0
             ? `Amounts don't cover the total. Remaining: ${currency}${splitRemainder.toFixed(2)}`
             : `Amounts exceed the total by: ${currency}${Math.abs(splitRemainder).toFixed(2)}`
@@ -357,7 +364,7 @@ export default function AddExpenseModal({
       // Validate no duplicate accounts
       const accountIds = splitLegs.map(l => l.accountId);
       if (new Set(accountIds).size !== accountIds.length) {
-        alert('Each split leg must use a different account.');
+        setFormError('Each split leg must use a different account.');
         return;
       }
 
@@ -378,7 +385,7 @@ export default function AddExpenseModal({
       resetToNew();
       onOpenChange(false);
     } catch {
-      alert('Could not save the split. Check the payment accounts and amounts.');
+      setFormError('Could not save the split. Check the payment accounts and amounts.');
     } finally {
       submitting.current = false;
       setSplitSubmitting(false);
@@ -409,7 +416,7 @@ export default function AddExpenseModal({
   const onSubmit = async (data: any) => {
     // Validate account when not in split mode
     if (!data.account_id && (!isSplitWithOthers || friendsDraft.payer === SELF)) {
-      setError('account_id', { message: 'Account is required' });
+      setError('account_id', { message: 'Choose an account.' }, { shouldFocus: true });
       return;
     }
     if (submitting.current) return;
@@ -546,7 +553,7 @@ export default function AddExpenseModal({
 
   // ── Submit transfer ─────────────────────────────────────────────────────
   const onTransferSubmit = async (data: any) => {
-    if (readNote(editingTx?.note).fields['saving-transfer']) { alert('Correct this transfer from its savings timeline.'); return; }
+    if (readNote(editingTx?.note).fields['saving-transfer']) { setFormError('Correct this transfer from its savings timeline.'); return; }
     if (submitting.current) return;
     submitting.current = true;
     try {
@@ -578,7 +585,7 @@ export default function AddExpenseModal({
       resetToNew();
       onOpenChange(false);
     } catch {
-      alert('Could not save the transfer. Check both accounts and the amount.');
+      setFormError('Could not save the transfer. Check both accounts and the amount.');
     } finally {
       submitting.current = false;
     }
@@ -593,7 +600,7 @@ export default function AddExpenseModal({
     setOcrLoading(true);
     try {
       const result = await scanReceiptImage(file, presets ?? []);
-      if (containsVerification(result.rawText)) { alert('Verification messages cannot be imported.'); return; }
+      if (containsVerification(result.rawText)) { setFormError('Verification messages cannot be imported.'); return; }
       receiptReviewed.current = true;
       setScannedReceipt(file);
       if (result.amount !== null) setValue('amount', result.amount, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
@@ -603,7 +610,7 @@ export default function AddExpenseModal({
       const category = categories?.find(item => item.id === (mapped ?? result.category_id));
       if (category && !getValues('category_id')) setValue('category_id', category.id);
     } catch {
-      alert('The receipt could not be read. Enter its details manually.');
+      setFormError('The receipt could not be read. Enter its details manually.');
     } finally {
       setOcrLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -628,474 +635,195 @@ export default function AddExpenseModal({
       resetToNew();
       onOpenChange(false);
     } catch {
-      alert('This record could not move to Trash. Loan or settlement records with linked balances remain in the ledger.');
+      setFormError('This record could not move to Trash. Loan or settlement records with linked balances remain in the ledger.');
     }
   };
 
   // ── Render ───────────────────────────────────────────────────────────────
-  return (
-    <Dialog.Root open={open} onOpenChange={v => {
-      if (!v) {
-        resetToNew();
-      }
-      onOpenChange(v);
-    }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-        <Dialog.Content className="fixed bottom-0 left-0 right-0 z-50 p-sheet expense-advanced-sheet overflow-y-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom duration-300">
-          <Dialog.Description className="sr-only">Log expenses, income, transfers, and shared payments.</Dialog.Description>
+  const transfer = mode === 'transfer';
+  const bind = transfer ? tReg : register;
+  const issues = transfer ? tErrors : errors;
+  const currentCategory = categories?.find(category => category.id === selectedCategory);
+  const ranked = rankCategories(categories ?? [], pinnedCategories, recent.data?.categories ?? []);
+  const busy = isSubmitting || tIsSubmitting || splitSubmitting || ocrLoading;
+  const saving = isSubmitting || tIsSubmitting || splitSubmitting;
+  const showAccount = !isSplit && (!isSplitWithOthers || friendsDraft.payer === SELF || !friendsDraft.payer);
+  const canShare = !isSplit && mode === 'expense' && (!editingTx?.debt_id || editBillId);
+  const allowMultiple = !editingTransactionId && !isSplitWithOthers && mode === 'expense';
+  const allowLoan = !isSplit && !isSplitWithOthers && !editBillId;
+  const action = editingTransactionId ? 'Save Changes' : transfer ? 'Transfer' : isSplit ? 'Save Split Payment'
+    : isSplitWithOthers ? 'Save Split Expense' : 'Save Transaction';
 
-          {/* Header */}
-          <div className="expense-advanced-heading">
-            <Dialog.Title className="text-lg font-bold tracking-tight text-p-text">
-              {editingTransactionId ? 'Edit Transaction' : 'New Transaction'}
-            </Dialog.Title>
-            <Dialog.Close aria-label="Close" className="phase-icon-button">
-              <X size={16} aria-hidden="true" className="text-p-text-sub" />
-            </Dialog.Close>
+  function accountField(id: string, label: string, field: string) {
+    return <>
+      <label className="entry-row" htmlFor={id}>
+        <Wallet size={18} aria-hidden />{label}
+        <select id={id} aria-invalid={!!issues[field]} aria-describedby={issues[field] ? id + '-error' : undefined} {...bind(field)}>
+          <option value="">Select account</option>
+          {accounts?.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+        </select>
+      </label>
+      {issues[field] && <p id={id + '-error'} role="alert" className="phase-negative">{issues[field]?.message?.toString()}</p>}
+    </>;
+  }
+
+  function changeType(type: typeof mode) {
+    if (mode === type) return;
+    setMode(type);
+    setFormError('');
+    if (isSplit) resetSplitState();
+    if (type !== 'expense') setIsSplitWithOthers(false);
+    if (!editingTransactionId) setValue('is_loan', false);
+  }
+
+  const fieldId = transfer ? 'transfer' : 'tx';
+  return <Dialog.Root open={open} onOpenChange={next => {
+    if (submitting.current) return;
+    if (!next) resetToNew();
+    onOpenChange(next);
+  }}>
+    <EntryDialog title={editingTransactionId ? 'Edit Transaction' : 'New Transaction'}
+      description="Log expenses, income, transfers and shared payments.">
+      {isEditingSplit ? (
+        <div className="entry-scroll">
+          <p className="entry-caption">Split payment</p>
+          <p className="entry-amount">{formatCurrency(splitSiblings?.reduce((sum, leg) => sum + leg.amount_cents, 0) ?? 0, currency)}</p>
+          {splitSiblings?.map(leg => <div key={leg.id} className="entry-share"><span>{leg.account_name}</span>
+            <span className="phase-money">{formatCurrency(leg.amount_cents, currency)}</span></div>)}
+          <div className="entry-row">Note<span>{readNote(editingTx?.note).text}</span></div>
+          <div className="entry-row">Date<span>{localDate(new Date(editingTx.occurred_at))}</span></div>
+          <button type="button" onClick={handleDelete} className="entry-delete">Delete Split Payment</button>
+        </div>
+      ) : (
+        <form className="entry-form" key={fieldId} onSubmit={event => {
+          event.preventDefault();
+          if (busy) return;
+          setFormError('');
+          if (isSplit) void onSplitSubmit();
+          else if (transfer) void tHandleSubmit(onTransferSubmit)(event);
+          else void handleSubmit(onSubmit)(event);
+        }}>
+          <div className="entry-scroll">
+            {(!editingTransactionId || (!transfer && !editBillId)) && (
+              <div className="entry-mode" role="group" aria-label="Transaction type">
+                {(['expense', 'income', 'transfer'] as const).map(type => type === 'transfer' && editingTransactionId ? null :
+                  <button type="button" key={type} aria-pressed={type === mode} disabled={busy} onClick={() => changeType(type)}>
+                    {type === 'expense' ? <ArrowUpRight size={16} aria-hidden /> : type === 'income'
+                      ? <ArrowDownLeft size={16} aria-hidden /> : <ArrowLeftRight size={16} aria-hidden />}
+                    {type[0].toUpperCase() + type.slice(1)}
+                  </button>)}
+              </div>
+            )}
+
+            <label htmlFor={fieldId + '-amount'} className="entry-amount">
+              <span className="sr-only">Amount</span>
+              <span aria-hidden>{currency}</span>
+              <input id={fieldId + '-amount'} type="number" inputMode="decimal" step="0.01" placeholder="0.00"
+                aria-invalid={!!issues.amount} aria-describedby={issues.amount ? 'entry-amount-error' : undefined}
+                {...bind('amount', { valueAsNumber: true })} />
+            </label>
+            {issues.amount && <p role="alert" id="entry-amount-error" className="phase-negative">{issues.amount.message?.toString()}</p>}
+
+            {transfer ? <>
+              {accountField('transfer-from-account', 'From account', 'from_account_id')}
+              {accountField('transfer-to-account', 'To account', 'to_account_id')}
+            </> : <>
+              {!!ranked.length && <CategoryPicker categories={ranked} value={selectedCategory} onChange={categoryField.onChange} allowNone>
+                <button type="button" className="entry-row" ref={categoryField.ref}>
+                  {currentCategory ? <CategoryIcon {...currentCategory} /> : <Tag size={18} aria-hidden />}
+                  Category<span>{currentCategory?.name || 'No category'}</span><ChevronRight size={17} aria-hidden />
+                </button>
+              </CategoryPicker>}
+              {showAccount && accountField('tx-account', 'Account', 'account_id')}
+            </>}
+
+            <label className="entry-row" htmlFor={fieldId + '-date'}><CalendarDays size={18} aria-hidden />Date
+              <input id={fieldId + '-date'} type="date" required {...bind('occurred_at')} />
+            </label>
+            {issues.occurred_at && <p role="alert" className="phase-negative">{issues.occurred_at.message?.toString()}</p>}
+            <label className="entry-row" htmlFor={fieldId + '-note'}><StickyNote size={18} aria-hidden />Note
+              <input id={fieldId + '-note'} type="text" placeholder={isSplit ? 'Required' : 'Add a description'} required={isSplit}
+                aria-invalid={!!issues.note} {...bind('note')} />
+            </label>
+            {issues.note && <p role="alert" className="phase-negative">{issues.note.message?.toString()}</p>}
+
+            {!transfer && <>
+              {canShare && <label className="entry-row">
+                <Users size={18} aria-hidden />Split with friends
+                <input type="checkbox" role="switch" checked={isSplitWithOthers} onChange={event => {
+                  setIsSplitWithOthers(event.target.checked);
+                  setValue('is_loan', false);
+                  setFormError('');
+                }} />
+              </label>}
+              {isSplitWithOthers && <SplitFields owner={owner} amount={parseMinorUnits(String(watchedAmount))}
+                draft={friendsDraft} change={setFriendsDraft} currency={currency} />}
+
+              {allowMultiple && <label className="entry-row">
+                <Layers size={18} aria-hidden />Split across accounts
+                <input role="switch" type="checkbox" checked={isSplit} onChange={() => { toggleSplit(); setValue('is_loan', false); setFormError(''); }} />
+              </label>}
+              {isSplit && <section className="entry-legs" aria-label="Split across accounts">
+                <p className={isSplitBalanced ? 'phase-positive' : 'phase-negative'} role="status">
+                  {isSplitBalanced ? 'Balanced' : splitRemainder > 0
+                    ? formatCurrency(Math.round(splitRemainder * 100), currency) + ' remaining'
+                    : formatCurrency(Math.round(-splitRemainder * 100), currency) + ' over'}
+                </p>
+                {splitLegs.map((leg, index) => (
+                  <div className="entry-leg" key={leg.id}>
+                    <select aria-label={'Account ' + (index + 1)} required value={leg.accountId}
+                      onChange={event => updateSplitLeg(leg.id, 'accountId', event.target.value)}>
+                      <option value="">Account {index + 1}</option>
+                      {accounts?.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+                    </select>
+                    <input type="number" inputMode="decimal" step="0.01" placeholder={currency + '0.00'} required
+                      aria-label={'Amount for account ' + (index + 1)} value={leg.amount}
+                      onChange={event => updateSplitLeg(leg.id, 'amount', event.target.value)} />
+                    {splitLegs.length > 2 && <button type="button" className="phase-icon-button"
+                      aria-label={'Remove account ' + (index + 1)} onClick={() => removeSplitLeg(leg.id)}><X size={18} aria-hidden /></button>}
+                  </div>
+                ))}
+                <button type="button" className="entry-choice entry-people" onClick={addSplitLeg}><Plus size={18} aria-hidden />Add account</button>
+              </section>}
+
+              {allowLoan && <label className="entry-row">
+                <HandCoins size={18} aria-hidden />{mode === 'income' ? 'Money I borrowed' : 'Money I lent'}
+                <input role="switch" type="checkbox" checked={!!isLoan} onChange={event => setValue('is_loan', event.target.checked)} />
+              </label>}
+              {isLoan && allowLoan && <>
+                <label className="entry-row" htmlFor="tx-loan-friend">
+                  <User size={18} aria-hidden />{mode === 'income' ? 'Lender' : 'Borrower'}
+                  <input id="tx-loan-friend" type="text" placeholder="Enter name" required {...register('borrower_name')} />
+                </label>
+                {errors.borrower_name && <p role="alert" className="phase-negative">{errors.borrower_name.message?.toString()}</p>}
+              </>}
+              {mode === 'expense' && !isSplitWithOthers && !editBillId && <label className="entry-row" htmlFor="tx-merchant">
+                <Store size={18} aria-hidden />Merchant
+                <input id="tx-merchant" type="text" maxLength={160} placeholder="Optional" {...register('merchant')} />
+              </label>}
+              {scannedReceipt && !editingTransactionId && !isLoan && !isSplit && !isSplitWithOthers && <label className="entry-row">
+                <Camera size={18} aria-hidden />Keep scanned receipt on this device
+                <input type="checkbox" role="switch" checked={keepReceipt} onChange={event => setKeepReceipt(event.target.checked)} />
+              </label>}
+            </>}
+            {editingTransactionId && <button type="button" disabled={busy} onClick={handleDelete} className="entry-delete">
+              {transfer ? 'Delete Transfer' : 'Delete Transaction'}
+            </button>}
           </div>
-
-          {/* Mode tabs — only shown when creating new */}
-          {!editingTransactionId && (
-            <div className="expense-mode mb-4" role="group" aria-label="Transaction type">
-              {(['expense', 'income', 'transfer'] as const).map(m => (
-                <button
-                  key={m}
-                  type="button"
-                  aria-pressed={mode === m}
-                  onClick={() => { setMode(m); if (isSplit) resetSplitState(); if (m !== 'expense') setIsSplitWithOthers(false); setValue('is_loan', false); }}
-                  className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 rounded-xl cursor-pointer text-sm font-semibold transition-all ${
-                    mode === m
-                      ? m === 'expense' ? 'bg-p-rose-dim text-p-rose'
-                        : m === 'income' ? 'bg-p-mint-dim text-p-mint'
-                        : 'bg-p-primary-dim text-p-primary'
-                      : 'text-p-text-sub hover:text-p-text'
-                  }`}
-                >
-                  {m === 'expense' && <ArrowDownRight size={15} />}
-                  {m === 'income' && <ArrowUpRight size={15} />}
-                  {m === 'transfer' && <ArrowLeftRight size={15} />}
-                  {m.charAt(0).toUpperCase() + m.slice(1)}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* ── TRANSFER FORM ── */}
-          {mode === 'transfer' ? (
-            <form onSubmit={event => void tHandleSubmit(onTransferSubmit)(event)} className="flex flex-col gap-5">
-
-              {/* Amount */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="transfer-amount" className="expense-note-field">Amount</label>
-                <div className="expense-amount-field">
-                  <span className="text-xl text-p-text-sub" aria-hidden="true">{currency}</span>
-                  <input
-                    id="transfer-amount"
-                    type="number" inputMode="decimal" step="0.01" placeholder="0.00"
-                    aria-invalid={!!tErrors.amount}
-                    aria-describedby={tErrors.amount ? 'transfer-amount-error' : undefined}
-                    className="expense-amount-input text-p-text bg-transparent placeholder-p-text-dim outline-none"
-                    {...tReg('amount', { valueAsNumber: true })}
-                  />
-                </div>
-                {tErrors.amount && <span id="transfer-amount-error" className="text-xs text-p-rose mt-1 block">{tErrors.amount.message?.toString()}</span>}
-              </div>
-
-              {/* From account */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="transfer-from-account" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">From Account</label>
-                <select
-                  id="transfer-from-account"
-                  className="p-input appearance-none"
-                  aria-invalid={!!tErrors.from_account_id}
-                  aria-describedby={tErrors.from_account_id ? 'transfer-from-error' : undefined}
-                  {...tReg('from_account_id')}
-                >
-                  <option value="">Select Account</option>
-                  {accounts?.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-                {tErrors.from_account_id && <span id="transfer-from-error" className="text-xs text-p-rose">{tErrors.from_account_id.message?.toString()}</span>}
-              </div>
-
-              {/* Arrow divider */}
-              <div className="flex items-center gap-3">
-                <div className="flex-1 h-px bg-p-outline" />
-                <div className="w-8 h-8 rounded-full bg-p-primary-dim border border-p-primary-border flex items-center justify-center">
-                  <ArrowLeftRight size={14} className="text-p-primary" />
-                </div>
-                <div className="flex-1 h-px bg-p-outline" />
-              </div>
-
-              {/* To account */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="transfer-to-account" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">To Account</label>
-                <select
-                  id="transfer-to-account"
-                  className="p-input appearance-none"
-                  aria-invalid={!!tErrors.to_account_id}
-                  aria-describedby={tErrors.to_account_id ? 'transfer-to-error' : undefined}
-                  {...tReg('to_account_id')}
-                >
-                  <option value="">Select Account</option>
-                  {accounts?.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-                {tErrors.to_account_id && <span id="transfer-to-error" className="text-xs text-p-rose">{tErrors.to_account_id.message?.toString()}</span>}
-              </div>
-
-              {/* Note */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="transfer-note" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Note (optional)</label>
-                <input id="transfer-note" type="text" placeholder="e.g. Moving savings…" className="p-input" {...tReg('note')} />
-              </div>
-
-              {/* Date */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="transfer-date" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Date</label>
-                <input id="transfer-date" type="date" className="p-input" {...tReg('occurred_at')} />
-              </div>
-
-              {(
-                <button type="submit" disabled={tIsSubmitting} className="p-btn-primary">
-                  {tIsSubmitting ? 'Transferring…' : 'Transfer'}
-                </button>
-              )}
-
-              {editingTransactionId && (
-                <button type="button" onClick={handleDelete} className="mt-2 py-3 w-full text-center text-sm font-semibold text-p-rose bg-p-rose-dim/30 rounded-2xl hover:bg-p-rose-dim transition-colors">
-                  Delete Transfer
-                </button>
-              )}
-            </form>
-
-          ) : isEditingSplit ? (
-          /* ── EDITING SPLIT — READ-ONLY VIEW ── */
-            <div className="flex flex-col gap-5">
-
-              {/* Total (read-only sum of all legs) */}
-              <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-light text-p-text-dim">{currency}</span>
-                <input
-                  type="number"
-                  readOnly
-                  value={((splitSiblings?.reduce((s: number, l: any) => s + l.amount_cents, 0) ?? 0) / 100).toFixed(2)}
-                  className="w-full bg-p-bg border border-p-outline rounded-2xl py-4 pl-10 pr-4 text-3xl font-bold text-p-text opacity-60 outline-none"
-                />
-              </div>
-
-              {/* Split legs (read-only) */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Split Accounts</label>
-                <div className="rounded-2xl border border-p-outline overflow-hidden">
-                  {splitSiblings?.map((leg: any, idx: number) => (
-                    <div
-                      key={leg.id}
-                      className={`flex items-center justify-between px-4 py-3 ${idx < (splitSiblings.length - 1) ? 'border-b border-p-outline' : ''}`}
-                    >
-                      <span className="text-sm font-medium text-p-text">{leg.account_name}</span>
-                      <span className="mono-num text-sm text-p-text-sub">
-                        {currency}{(leg.amount_cents / 100).toFixed(2)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Note (read-only) */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Note</label>
-                <input type="text" readOnly value={readNote(editingTx?.note).text} className="p-input opacity-60" />
-              </div>
-
-              {/* Date (read-only) */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Date</label>
-                <input type="date" readOnly value={editingTx?.occurred_at?.split('T')[0] || ''} className="p-input opacity-60" />
-              </div>
-
-              {/* Delete all legs */}
-              <button
-                type="button"
-                onClick={handleDelete}
-                className="mt-2 py-3 w-full text-center text-sm font-semibold text-p-rose bg-p-rose-dim/30 rounded-2xl hover:bg-p-rose-dim transition-colors"
-              >
-                Delete Split Payment
+          {formError && <p className="entry-error phase-negative" role="alert">{formError}</p>}
+          <div className="entry-actions">
+            {!isSplit && !transfer && <>
+              <button type="button" aria-label="Scan receipt" className="phase-icon-button" disabled={busy}
+                onClick={() => fileInputRef.current?.click()}>
+                {ocrLoading ? <Loader2 size={20} className="animate-spin" /> : <Camera size={20} />}
               </button>
-            </div>
-
-          ) : (
-          /* ── EXPENSE / INCOME FORM ── */
-            <form onSubmit={event => void handleSubmit(onSubmit)(event)} className="flex flex-col gap-5">
-
-              {/* Type toggle shown only when editing */}
-              {editingTransactionId && (
-                <div className="expense-mode" role="group" aria-label="Transaction type">
-                  {(['expense', 'income'] as const).map(t => (
-                    <label key={t} className={`flex flex-1 items-center justify-center gap-2 py-2.5 rounded-xl cursor-pointer text-sm font-semibold transition-all ${
-                      txType === t
-                        ? t === 'expense' ? 'bg-p-rose-dim text-p-rose' : 'bg-p-mint-dim text-p-mint'
-                        : 'text-p-text-sub hover:text-p-text'
-                    }`}>
-                      <input type="radio" value={t} className="sr-only" {...register('type')} />
-                      {t === 'expense' ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}
-                      {t.charAt(0).toUpperCase() + t.slice(1)}
-                    </label>
-                  ))}
-                </div>
-              )}
-
-              {/* Amount */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="tx-amount" className="expense-note-field">Amount</label>
-                <div className="expense-amount-field">
-                  <span className="text-xl text-p-text-sub" aria-hidden="true">{currency}</span>
-                  <input
-                    id="tx-amount"
-                    type="number" inputMode="decimal" step="0.01" placeholder="0.00"
-                    aria-invalid={!!errors.amount}
-                    aria-describedby={errors.amount ? 'tx-amount-error' : undefined}
-                    className="expense-amount-input text-p-text bg-transparent placeholder-p-text-dim outline-none"
-                    {...register('amount', { valueAsNumber: true })}
-                  />
-                </div>
-                {errors.amount && <span id="tx-amount-error" className="text-xs text-p-rose mt-1 block">{errors.amount.message?.toString()}</span>}
-              </div>
-
-              {/* ── ACCOUNT SECTION ── */}
-              {isSplit ? (
-                /* Split legs UI */
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Split Across Accounts</label>
-                    <span className={`text-xs font-semibold mono-num transition-colors ${isSplitBalanced ? 'text-p-mint' : 'text-p-rose'}`}>
-                      {isSplitBalanced
-                        ? '✓ Balanced'
-                        : splitRemainder > 0
-                          ? `Remaining: ${currency}${splitRemainder.toFixed(2)}`
-                          : `Over by: ${currency}${Math.abs(splitRemainder).toFixed(2)}`}
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {splitLegs.map((leg, idx) => (
-                      <div key={leg.id} className="flex items-center gap-2">
-                        <select
-                          value={leg.accountId}
-                          onChange={e => updateSplitLeg(leg.id, 'accountId', e.target.value)}
-                          className="p-input flex-1 appearance-none min-w-0"
-                        >
-                          <option value="">Account {idx + 1}</option>
-                          {accounts?.map((a: any) => (
-                            <option key={a.id} value={a.id}>{a.name}</option>
-                          ))}
-                        </select>
-                        <div className="expense-split-input flex items-center bg-p-bg border border-p-outline flex-shrink-0">
-                          <span className="text-sm font-medium text-p-text-dim mr-1.5 select-none shrink-0">{currency}</span>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.01"
-                            placeholder="0.00"
-                            aria-label={`Amount for account ${idx + 1}`}
-                            value={leg.amount}
-                            onChange={e => updateSplitLeg(leg.id, 'amount', e.target.value)}
-                            className="w-full bg-transparent text-sm text-p-text placeholder-p-text-dim outline-none mono-num p-0 border-none min-w-0"
-                          />
-                        </div>
-                        {/* Only show remove button when there are more than 2 legs */}
-                        {splitLegs.length > 2 && (
-                          <button
-                            type="button"
-                            onClick={() => removeSplitLeg(leg.id)}
-                            className="phase-icon-button text-p-rose"
-                          >
-                            <X size={14} />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  {/* Add account button */}
-                  <button
-                    type="button"
-                    onClick={addSplitLeg}
-                    className="flex items-center justify-center gap-2 w-full py-2.5 rounded-2xl border border-dashed border-p-outline text-sm text-p-text-sub hover:border-p-primary-border hover:text-p-primary transition-all"
-                  >
-                    <Plus size={14} /> Add Account
-                  </button>
-                </div>
-              ) : (!isSplitWithOthers || friendsDraft.payer === SELF || !friendsDraft.payer ? (
-                /* Single account picker */
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="tx-account" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Account</label>
-                  <select
-                    id="tx-account"
-                    className="p-input appearance-none"
-                    aria-invalid={!!errors.account_id}
-                    aria-describedby={errors.account_id ? 'tx-account-error' : undefined}
-                    {...register('account_id')}
-                  >
-                    <option value="">Select Account</option>
-                    {accounts?.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  </select>
-                  {errors.account_id && <span id="tx-account-error" className="text-xs text-p-rose">{errors.account_id.message?.toString()}</span>}
-                </div>
-              ) : null)}
-
-              {/* Split toggle — only available when creating a new expense */}
-              {!editingTransactionId && !isSplitWithOthers && mode === 'expense' && (
-                <div
-                  onClick={toggleSplit}
-                  className="expense-form-toggle flex items-center gap-3 cursor-pointer"
-                >
-                  <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all flex-shrink-0 ${isSplit ? 'bg-p-primary border-p-primary' : 'border-p-outline bg-p-bg'}`}>
-                    {isSplit && <span className="expense-checkmark text-xs font-bold">✓</span>}
-                  </div>
-                  <span className="text-sm text-p-text-sub">Split across multiple accounts</span>
-                </div>
-              )}
-
-              {/* Note */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="tx-note" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Note</label>
-                <input
-                  id="tx-note"
-                  type="text"
-                  placeholder="Description…"
-                  className="p-input"
-                  aria-invalid={!!errors.note}
-                  aria-describedby={errors.note ? 'tx-note-error' : undefined}
-                  {...register('note')}
-                />
-                {errors.note && <span id="tx-note-error" className="text-xs text-p-rose">{errors.note.message?.toString()}</span>}
-              </div>
-
-              {/* Categories */}
-              {mode === 'expense' && <label className="text-sm text-p-text-sub" htmlFor="tx-merchant">Merchant (optional)
-                <input id="tx-merchant" type="text" maxLength={160} className="p-input mt-1" {...register('merchant')} />
-              </label>}
-              {categories && categories.length > 0 && (
-                <div className="flex flex-col gap-2">
-                  <label className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Category</label>
-                  <div className="grid gap-2 expense-category-tiles">
-                    <label className={`flex flex-col items-center gap-1.5 p-2 rounded-2xl cursor-pointer transition-all ${!selectedCategory ? 'bg-p-primary-dim ring-1 ring-p-primary-border' : 'bg-p-bg hover:bg-p-surface-high'}`}>
-                      <input type="radio" value="" className="sr-only" ref={categoryField.ref} name={categoryField.name}
-                        checked={!selectedCategory} onBlur={categoryField.onBlur} onChange={() => categoryField.onChange('')} />
-                      <span className="text-lg">🚫</span>
-                      <span className="text-[9px] text-p-text-sub leading-tight text-center">None</span>
-                    </label>
-                    {categories.map((c: any) => {
-                      const isSelected = selectedCategory === c.id;
-                      const IconEl = getCategoryIcon(c.icon);
-                      return (
-                        <label key={c.id} className={`flex flex-col items-center gap-1.5 p-2 rounded-2xl cursor-pointer transition-all ${isSelected ? 'bg-p-primary-dim ring-1 ring-p-primary-border' : 'bg-p-bg hover:bg-p-surface-high'}`}>
-                          <input type="radio" value={c.id} className="sr-only" name={categoryField.name} checked={isSelected}
-                            onBlur={categoryField.onBlur} onChange={() => categoryField.onChange(c.id)} />
-                          <div className={`w-8 h-8 rounded-full flex items-center justify-center ${isSelected ? 'text-p-primary' : 'text-p-text-sub'}`}>
-                            {IconEl ? <IconEl size={18} /> : <span className="text-base">📦</span>}
-                          </div>
-                          <span className="text-[9px] text-p-text-sub leading-tight text-center line-clamp-1">{c.name}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Date */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="tx-date" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">Date</label>
-                <input id="tx-date" type="date" className="p-input" {...register('occurred_at')} />
-              </div>
-
-              {!isSplit && mode === 'expense' && (!editingTx?.debt_id || editBillId) && (
-                <div className="split-fields phase-card">
-                  <label className="split-toggle"><Users size={18} aria-hidden="true" />
-                    <input type="checkbox" checked={isSplitWithOthers} onChange={event => {
-                      setIsSplitWithOthers(event.target.checked);
-                      setValue('is_loan', false);
-                    }} /> Split with Friends
-                  </label>
-                  {isSplitWithOthers && <SplitFields owner={owner} amount={parseMinorUnits(String(watchedAmount))}
-                    draft={friendsDraft} change={setFriendsDraft} currency={currency} />}
-                </div>
-              )}
-              {/* Loan toggle — hidden when splitting */}
-              {!isSplit && !isSplitWithOthers && !editBillId && (
-                <div 
-                  onClick={() => setValue('is_loan', !isLoan)}
-                  className="expense-form-toggle flex items-center gap-3 cursor-pointer"
-                >
-                  <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${isLoan ? 'bg-p-primary border-p-primary' : 'border-p-outline bg-p-bg'}`}>
-                    {isLoan && <span className="expense-checkmark text-xs font-bold">✓</span>}
-                  </div>
-                  <span className="text-sm text-p-text-sub">{mode === 'income' ? 'This is money I borrowed' : 'This is a loan / I’ll be paid back'}</span>
-                </div>
-              )}
-
-              {isLoan && !isSplit && !isSplitWithOthers && (
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="tx-loan-friend" className="text-xs font-semibold text-p-text-sub uppercase tracking-widest">{mode === 'income' ? 'Lender Name' : 'Borrower Name'}</label>
-                  <input id="tx-loan-friend" type="text" placeholder={mode === 'income' ? 'Who lent you the money?' : 'Who did you lend to?'} className="p-input" {...register('borrower_name')} />
-                  {errors.borrower_name && <span className="text-xs text-p-rose">{errors.borrower_name.message?.toString()}</span>}
-                </div>
-              )}
-
-              {scannedReceipt && !editingTransactionId && !isLoan && !isSplit && !isSplitWithOthers && <label className="block text-sm">
-                <input type="checkbox" checked={keepReceipt} onChange={e => setKeepReceipt(e.target.checked)} /> Keep scanned receipt on this device
-              </label>}
-              {formError && <p role="alert" className="phase-negative">{formError}</p>}
-              {/* Actions */}
-              <div className="flex gap-3 mt-2 expense-form-actions">
-                {/* OCR button — hidden when in split mode since the camera icon would clutter the layout */}
-                {!isSplit && (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="Scan receipt"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={ocrLoading}
-                      className="flex items-center justify-center gap-2 rounded-full border border-p-outline bg-p-surface px-5 py-4 text-p-text-sub hover:text-p-text hover:border-p-outline-focus transition-all"
-                    >
-                      {ocrLoading ? <Loader2 size={18} className="animate-spin" /> : <Camera size={18} />}
-                    </button>
-                    <input type="file" accept="image/*" capture="environment" ref={fileInputRef} onChange={handleScanReceipt} className="hidden" />
-                  </>
-                )}
-                {isSplit ? (
-                  <button
-                    type="button"
-                    onClick={onSplitSubmit}
-                    disabled={splitSubmitting}
-                    className="p-btn-primary flex-1"
-                  >
-                    {splitSubmitting ? 'Saving…' : 'Save Split Payment'}
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || (!!editingTransactionId && !editingTx) || (!!editBillId && !friendsDraft.original)}
-                    className="p-btn-primary flex-1"
-                  >
-                    {isSubmitting
-                      ? 'Saving…'
-                      : editingTransactionId
-                        ? 'Save Changes'
-                        : isSplitWithOthers
-                          ? 'Save Split Expense'
-                          : 'Save Transaction'}
-                  </button>
-                )}
-              </div>
-
-              {editingTransactionId && (
-                <button type="button" onClick={handleDelete} className="mt-2 py-3 w-full text-center text-sm font-semibold text-p-rose bg-p-rose-dim/30 rounded-2xl hover:bg-p-rose-dim transition-colors">
-                  Delete Transaction
-                </button>
-              )}
-            </form>
-          )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+              <input type="file" accept="image/*" capture="environment" ref={fileInputRef} onChange={handleScanReceipt} hidden />
+            </>}
+            <button type="submit" disabled={busy || (!!editingTransactionId && (!editingTx || !splitSiblings)) || (!!editBillId && !friendsDraft.original)}
+              className="phase-save">{saving ? 'Saving…' : action}</button>
+          </div>
+        </form>
+      )}
+    </EntryDialog>
+  </Dialog.Root>;
 }

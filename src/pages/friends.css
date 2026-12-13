@@ -1,0 +1,137 @@
+.friends-page.phase-page { width: min(100%, 43rem); }
+.friends-page .friend-new {
+  background: var(--color-p-primary);
+  border: 0;
+  font-weight: 650;
+  color: var(--phase-on-accent);
+}
+.friends-page .phase-header { gap: 6px; }
+.friends-page .friend-directory, .friends-page .friend-tools { min-width: 0; }
+.friend-amounts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+  padding-block: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.friend-amounts dt { font-size: .79rem; color: var(--color-p-text-sub); }
+.friend-amounts dd { font-size: clamp(1rem, 4.6vw, 1.375rem); font-weight: 650; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.friend-amounts div:last-child { text-align: end; }
+.friend-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(48%);
+  gap: .5rem;
+  margin-bottom: .5rem;
+}
+.friend-search label { position: relative; min-width: 0; }
+.friend-search svg { position: absolute; left: 10px; top: calc(50% - 8.5px); color: var(--color-p-text-sub); }
+.friend-search input.phase-field { padding-inline-start: 34px; }
+.friend-search select.phase-field { width: auto; min-width: 0; padding-inline: 8px; font-size: .875rem; }
+.friends-page .friend-person-icon {
+  border-radius: 50%;
+  color: var(--color-p-primary);
+  background: var(--phase-selected);
+  font-size: .78rem;
+  font-weight: 600;
+}
+.friend-balance-list .split-person { padding-inline: 0; }
+.friend-balance-list .split-person > svg { flex-shrink: 0; color: var(--color-p-text-sub); }
+.friend-balance-list strong, .friend-history strong { font-weight: 600; font-size: .94rem; }
+.friend-balance-list small, .friend-history small { font-size: .79rem; color: var(--color-p-text-sub); line-height: 1.5; letter-spacing: 0; }
+.friend-direction { display: grid; gap: 3px; max-width: 47%; font-size: .875rem; font-weight: 600; }
+.friend-tools > details > summary, .friend-breakdown summary {
+  list-style: none;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  font-weight: 600;
+  font-size: .875rem;
+  cursor: pointer;
+}
+.friend-tools > details[open] > summary svg, .friend-breakdown[open] summary svg { transform: rotate(180deg); }
+.friend-tools .split-fields { margin-block: .5rem; }
+.friend-tools details.split-fields { display: block; }
+.friend-tools .split-fields > label { margin-block-end: .45rem; }
+.friend-tools > details { border-bottom: 1px solid var(--color-p-outline); }
+.loans-panel { margin-top: 1rem; }
+.loans-panel .phase-header { padding-block: .5rem; }
+.loans-panel .phase-header .phase-money { max-width: 50%; }
+.loans-panel summary { min-height: 44px; cursor: pointer; padding-block: .75rem; }
+.loan-row { border-block-end: 1px solid var(--color-p-outline); }
+.loan-row .split-history-row { border: 0; padding: .75rem 0 .25rem; font-size: .9rem; }
+.loan-row .split-history-row > svg { color: var(--color-p-text-sub); flex: none; }
+.loan-row .split-history-row .phase-money { max-width: 45%; }
+.loan-row .split-history-row small { color: var(--color-p-text-sub); font-size: .8rem; }
+.loan-row progress { max-width: 48%; height: .25rem; accent-color: var(--color-p-primary); }
+.loan-row progress::-webkit-progress-bar { border-radius: .25rem; background: var(--phase-track); }
+.loan-row progress::-webkit-progress-value { border-radius: .25rem; background: var(--color-p-primary); }
+.loan-row .phase-save { margin-top: 0; flex: 1; }
+.phase-dialog.split-friend-dialog {
+  width: min(100%, 38rem);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.split-friend-dialog > .phase-header {
+  padding: .5rem 1rem;
+  border-bottom: 1px solid var(--color-p-outline);
+  max-height: 30dvh;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+.friend-history, .friend-repayment {
+  padding: 0 1rem max(1rem, env(safe-area-inset-bottom,0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: .5rem;
+}
+.friend-history .friend-amounts { padding-bottom: .375rem; }
+.friend-history .friend-breakdown summary { color: var(--color-p-text-sub); font-weight: 500; }
+.friend-breakdown .split-summary { font-size: .875rem; }
+.friend-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; }
+.friend-actions button.phase-chip {
+  flex: 1 1 9rem;
+  min-width: 0;
+  padding-inline: .375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  background: var(--color-p-surface-high);
+  border-color: transparent;
+}
+.friend-actions button > svg { flex: none; }
+.friend-history .phase-link, .friend-repayment .phase-link { gap: .35rem; flex-shrink: 0; font-size: .83rem; }
+.split-friend-dialog h3 { font-weight: 650; font-size: 1.05rem; }
+.friend-history .split-history-row .phase-money { max-width: 44%; flex: none; }
+.friend-repayment { padding-top: .5rem; align-content: start; gap: .625rem; }
+.friend-repayment h3 { margin-block: .25rem; }
+.friend-repayment .phase-actions { margin-top: .25rem; }
+.friend-repayment .friend-amounts { padding-block: .25rem; }
+.friend-repayment .phase-save { flex: 1; margin: 0; }
+.friend-repayment input, .friend-repayment select { font-variant-numeric: tabular-nums; }
+@media (max-width: 38rem) {
+  .phase-dialog.split-friend-dialog {
+    inset: 0;
+    transform: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-block-start: env(safe-area-inset-top, 0px);
+    border: 0;
+    border-radius: 0;
+  }
+}
+@media (max-height: 42rem) {
+  .friend-repayment { gap: .375rem; }
+}
+@media (min-width: 70rem) {
+  .friends-page.phase-page {
+    width: min(100%, 64rem);
+    grid-template-areas: "heading heading" "directory tools";
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    column-gap: 2.5rem;
+  }
+  .friends-page .friend-directory { grid-area: directory; }
+  .friend-tools { grid-area: tools; padding-top: .5rem; }
+}

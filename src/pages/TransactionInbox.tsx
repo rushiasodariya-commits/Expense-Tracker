@@ -177,6 +177,7 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
         </p>}
         <form onSubmit={submit} className="grid gap-3">
           <fieldset disabled={busy} className="grid gap-3">
+            <div className="phase-two">
             <RecordSelect label="Direction" value={directionChosen ? draft.direction : ''} onChange={value => {
               setDirectionChosen(!!value);
               update({ direction: value === 'incoming' ? 'incoming' : 'outgoing', classification: '',
@@ -185,6 +186,7 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
             <label className="upi-field"><span>Amount (INR)</span>
               <input className="phase-field" inputMode="decimal" value={draft.amount} onChange={event => update({ amount: event.target.value, existing: '', distinct: false })} />
             </label>
+            </div>
             <label className="upi-field"><span>Merchant or counterparty</span>
               <input className="phase-field" maxLength={70} value={draft.party} onChange={event => update({ party: event.target.value })} />
             </label>
@@ -269,7 +271,7 @@ function PaymentSheet({ owner, payment, suggested, accounts, categories, ledger,
             </label>}
             <label className="upi-field"><span>Note</span>
               <input className="phase-field" maxLength={480} value={draft.note} onChange={event => update({ note: event.target.value })} /></label>
-            {matches.length > 0 && <div className="phase-card grid gap-2">
+            {matches.length > 0 && <div className="inbox-duplicate grid gap-2" role="status">
               <p className="phase-negative">{exact ? 'Matching transaction reference in the ledger' : 'Possible duplicate in the ledger'}</p>
               {!reversal && <RecordSelect label="Link to an existing entry" value={draft.existing}
                 onChange={existing => update({ existing, distinct: false })}
@@ -397,20 +399,15 @@ export default function TransactionInbox() {
     <header className="phase-header">
       <Link to="/" className="phase-icon-button" aria-label="Back to Home"><ArrowLeft size={20} aria-hidden="true" /></Link>
       <div className="phase-grow"><h1>Transaction Inbox</h1></div>
-      <Link to="/accounts/tracking" className="phase-icon-button" aria-label="SMS Synchronization settings"><Bell size={19} aria-hidden="true" /></Link>
     </header>
-    <Link to="/accounts/tracking" className="inbox-tracking">
+    <Link to="/accounts/tracking" className="inbox-tracking" aria-label={'SMS Synchronization settings · ' + status.label}>
       <span className={status.active ? 'inbox-dot active' : 'inbox-dot'} aria-hidden="true" />{status.label}
       <ChevronRight size={15} aria-hidden="true" />
     </Link>
-    {!inbox.isPending && !inbox.isError && <dl className="phase-card inbox-summary" aria-label="Pending payments">
-      <div><dt>Total pending</dt><dd>{count}</dd></div>
-      <div><dt>Ready to confirm</dt><dd>{bulk.length}</dd></div>
-      <div><dt>Needs review</dt><dd>{rows.length - bulk.length}</dd></div>
-    </dl>}
     <div className="inbox-views" role="group" aria-label="Inbox view">
-      {views.map(([value, label]) => <button type="button" className="phase-chip" key={value}
-        aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>)}
+      {views.map(([value, label]) => <button type="button" key={value} aria-label={label}
+        aria-pressed={view === value} onClick={() => setView(value)}>{label}
+        {value === 'pending' && !inbox.isPending && !inbox.isError && <span aria-hidden="true"> {count}</span>}</button>)}
     </div>
 
     {notice && <p role="status" className="phase-card">{notice}</p>}
@@ -424,20 +421,23 @@ export default function TransactionInbox() {
         <p className="phase-muted">{captureAvailable && !status.active ? status.description : 'Detected payments will appear here for review before they enter your ledger.'}</p>
         {captureAvailable && !status.active && <Link className="phase-chip" to="/accounts/tracking">Open SMS Synchronization</Link>}
       </div>}
-      {bulk.length > 0 && <div className="phase-card inbox-bulk">
-        <div><h2>Confirm in bulk</h2><p className="phase-muted">{bulk.length} eligible · {selectedBulk.length} selected</p></div>
-        <div className="upi-actions">
-          <button type="button" className="phase-chip" disabled={busy} onClick={() => setChosen(selectedBulk.length ? [] : bulk.slice(0, 30).map(row => row.id))}>
+      {!!count && !inbox.isPending && !inbox.isError && <div className="inbox-bulk">
+        <p className="phase-muted" aria-live="polite">
+          <span className="sr-only">{count} pending. </span>
+          {bulk.length} ready · {rows.length - bulk.length} to review{!!local.length && ' · ' + local.length + ' waiting to sync'}
+        </p>
+        {bulk.length > 0 && <>
+          <button type="button" className="phase-link" disabled={busy} onClick={() => setChosen(selectedBulk.length ? [] : bulk.slice(0, 30).map(row => row.id))}>
             {selectedBulk.length ? 'Clear selection' : bulk.length > 30 ? 'Select first 30' : 'Select ready'}
           </button>
           {selectedBulk.length > 0 && <button type="button" className="phase-save" disabled={busy || selectedBulk.length > 30}
             onClick={() => void confirmSelection(selectedBulk)}>Confirm {selectedBulk.length} selected</button>}
-        </div>
+        </>}
         {selectedBulk.length > 30 && <p className="phase-muted">Select up to 30 payments per confirmation.</p>}
       </div>}
       {local.length > 0 && <section className="inbox-day" aria-label="Waiting for sync">
         <h2>{local.length} waiting for sync</h2>
-        {local.map(row => <div className="phase-card inbox-payment-line" key={row.id}>
+        {local.map(row => <div className="inbox-payment-line" key={row.id}>
           <PaymentIdentity party={row.party ?? 'Detected payment'} source={names[row.source] ?? 'Android'}
             direction={row.direction} amount={row.amount_cents} />
         </div>)}
@@ -460,32 +460,31 @@ export default function TransactionInbox() {
         const held = row.review_after && Date.parse(row.review_after) > asOf;
         const when = row.occurred_at ? timeOfDay.format(new Date(row.occurred_at))
           : 'Detected ' + timeOfDay.format(new Date(row.last_posted_at));
-        return <article className="phase-card upi-payment" key={row.id}>
+        return <article className="upi-payment" key={row.id}>
           <div className="inbox-payment-line">
-            <PaymentIdentity party={row.party ?? 'Detected payment'} source={row.sources.map(source => names[source] ?? 'Android').join(', ')}
+            <PaymentIdentity party={row.party ?? 'Detected payment'} source={row.sources.map(source => names[source] ?? 'Android').join(', ') + ' · ' + when}
               direction={row.direction} amount={row.booked_amount_cents ?? row.amount_cents} />
           </div>
-          <div className="inbox-payment-meta">
-            <span>{when}</span>
-            <span className={simple && pending ? 'phase-positive' : ''}>{pending ? held ? 'Snoozed' : simple ? 'Ready to confirm' : 'Needs review' : view === 'confirmed' ? 'Confirmed' : 'Ignored'}</span>
-          </div>
-          {(accountName || categoryName || prediction?.classification) && <p className="phase-muted inbox-details">
+          <div className="inbox-payment-meta" data-pending={pending}>
+            {(accountName || categoryName || prediction?.classification) && <span>
             {[accountName, categoryName ?? (prediction?.classification ? classifications[prediction.classification] : '')].filter(Boolean).join(' · ')}
-          </p>}
-          {pending && <details className="inbox-evidence">
+            </span>}
+            {pending && <span className={simple ? 'phase-positive' : ''}>{held ? 'Snoozed' : simple ? 'Ready to confirm' : 'Needs review'}</span>}
+          </div>
+          {pending && <div className="inbox-review-actions"><details className="inbox-evidence">
             <summary>Detection details</summary>
             <p className="phase-muted">{paymentStatusLabels[row.payment_status]}{row.kind === 'reversal' ? ' · Reconciliation' : ''}</p>
             <p className="phase-muted">{row.sms_method ? 'SMS received' : 'Detection time'} {displayTime.format(new Date(row.last_posted_at))}</p>
             {row.account_suffix && <p className="phase-muted">Detected account ending {row.account_suffix}</p>}
-          </details>}
-          {pending && <div className="upi-actions">
-            <button type="button" className="phase-chip" disabled={busy} onClick={() => { setNotice(''); setFailure(''); setSelected(row.id); }}>{simple ? 'Edit' : 'Review'}</button>
+          </details>
+          <div className="upi-actions">
+            <button type="button" className="phase-link" disabled={busy} onClick={() => { setNotice(''); setFailure(''); setSelected(row.id); }}>{simple ? 'Edit' : 'Review'}</button>
             {simple && <>
               <button type="button" className="phase-chip inbox-confirm" disabled={busy} onClick={() => void confirmSelection([row])}>Confirm</button>
               <label className="inbox-select"><input type="checkbox" checked={chosen.includes(row.id)} disabled={busy}
                 onChange={event => setChosen(ids => event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))} /> Select</label>
             </>}
-          </div>}
+          </div></div>}
         </article>;
       })}
     </section>)}

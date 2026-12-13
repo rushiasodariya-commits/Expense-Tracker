@@ -1,0 +1,22 @@
+.spending-changes, .report-insights { font-variant-numeric: tabular-nums; }
+.spending-changes li {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,auto) minmax(4rem,auto);
+  align-items: center;
+  text-align: right;
+  gap: .5rem;
+  padding-block: .55rem;
+  border-bottom: 1px solid var(--color-p-outline);
+  overflow-wrap: anywhere;
+}
+.spending-changes li > :first-child { text-align: left; }
+.spending-changes small { display: block; }
+.spending-changes li > :nth-child(2) { font-weight: 600; }
+.report-insights .monthly-line, .report-insights summary { min-height: 44px; padding-block: .65rem; }
+.report-insights .monthly-line > :first-child { color: var(--color-p-primary); }
+.report-insights .monthly-line strong { text-align: right; }
+.report-insights summary strong { float: right; margin-left: .5rem; }
+.report-insights details { border-block: 1px solid var(--color-p-outline); margin-top: .55rem; }
+.report-insights details p { margin-bottom: .6rem; }
+.report-insights .phase-progress { margin: 0 0 .4rem; height: 5px; }
+.report-insights .phase-muted { margin-block-start: .2rem; }

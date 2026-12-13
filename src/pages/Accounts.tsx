@@ -148,10 +148,10 @@ export default function Accounts() {
       </details>
     </> : <div className="settings-grid">
       <Group title="Finances">
-        <SettingsRow icon={Wallet} title="Accounts" summary={accounts && accounts.length + ' configured'} onClick={() => openManager('accounts')} />
-        <SettingsRow icon={ChartNoAxesColumn} title="Budgets" summary={budgets && budgets.length + ' configured'} onClick={() => openManager('budgets')} />
-        <SettingsRow icon={Tag} title="Categories" summary={categories && categories.length + ' categories'} onClick={() => openManager('categories')} />
-        <SettingsRow icon={Users} title="Friends and balances" to="/friends?side=receivable" />
+        <SettingsRow icon={Wallet} title="Accounts" value={accounts?.length} onClick={() => openManager('accounts')} />
+        <SettingsRow icon={ChartNoAxesColumn} title="Budgets" value={budgets?.length} onClick={() => openManager('budgets')} />
+        <SettingsRow icon={Tag} title="Categories" value={categories?.length} onClick={() => openManager('categories')} />
+        <SettingsRow icon={Users} title="Friends and balances" summary="Splits, loans and repayments" to="/friends" />
         <details className="settings-disclosure settings-more">
           <summary>More finance tools <ChevronDown size={17} aria-hidden="true" /></summary>
           {tools.map(([to, title, icon]) => <SettingsRow key={to} to={to} title={title} icon={icon} />)}
@@ -163,7 +163,8 @@ export default function Accounts() {
             to="/accounts/tracking" />}
         {inboxAvailable &&
           <SettingsRow icon={Inbox} title="Transaction Inbox" to="/inbox"
-            summary={inbox.isError ? 'Open Inbox to retry sync' : inbox.isPending ? undefined : count + ' pending'} />}
+            summary={inbox.isError ? 'Open Inbox to retry sync' : undefined}
+            value={inbox.isError || inbox.isPending ? undefined : <span className={count ? 'settings-pending' : ''}>{count} pending</span>} />}
         <SettingsRow icon={Repeat} title="Subscriptions" to="/subscriptions" />
       </Group>
       <Group title="Preferences and data">

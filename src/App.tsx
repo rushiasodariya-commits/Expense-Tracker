@@ -81,7 +81,7 @@ function Workspace() {
     const updateTheme = () => {
       const theme = preferences.theme === 'system' ? (system.matches ? 'light' : 'dark') : preferences.theme;
       document.documentElement.dataset.theme = theme;
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f5f7f5' : '#080a09');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--color-p-bg').trim());
     };
     updateTheme();
     system.addEventListener('change', updateTheme);

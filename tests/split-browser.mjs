@@ -32,8 +32,17 @@ try {
     let sheet = page.getByRole('dialog');
     await sheet.locator('input[type=number]').first().fill('1200');
     await sheet.locator('#tx-note').fill('Synthetic Dinner');
-    await sheet.getByRole('checkbox', { name: 'Split Alex' }).check();
-    await sheet.getByRole('checkbox', { name: 'Split Sam' }).check();
+    await sheet.getByRole('button', { name: /^Category / }).click();
+    const category = page.getByRole('dialog', { name: 'Choose category' });
+    await category.getByLabel('Search categories').fill('food');
+    await category.getByRole('button', { name: 'Food' }).click();
+    await sheet.getByRole('button', { name: 'Category Food' }).waitFor();
+    await sheet.getByRole('button', { name: 'Choose friends' }).click();
+    await page.getByRole('dialog', { name: 'Choose friends' }).getByRole('checkbox', { name: 'Split Alex' }).check();
+    const picker = page.getByRole('dialog', { name: 'Choose friends' });
+    await picker.getByLabel('Search friends').fill('sam');
+    await picker.getByRole('checkbox', { name: 'Split Sam' }).check();
+    await picker.getByRole('button', { name: /Done · 2 selected/ }).click();
     await sheet.getByText('My personal expense', { exact: true }).waitFor();
     assert.match(await sheet.locator('.split-summary').innerText(), /800/);
     await sheet.getByRole('button', { name: 'Save Split Expense' }).click();
@@ -43,9 +52,16 @@ try {
     sheet = page.getByRole('dialog');
     await sheet.locator('input[type=number]').first().fill('600');
     await sheet.locator('#tx-note').fill('Synthetic Snacks');
-    await sheet.getByRole('checkbox', { name: 'Split Alex' }).check();
+    await sheet.getByRole('button', { name: 'Choose friends' }).click();
+    await page.getByRole('dialog', { name: 'Choose friends' }).getByRole('checkbox', { name: 'Split Alex' }).check();
+    await picker.getByRole('button', { name: /Done · 1 selected/ }).click();
     await sheet.getByLabel('Originally paid by').selectOption({ label: 'Split Alex' });
     assert.match(await sheet.locator('.split-summary').innerText(), /300/);
+    await sheet.getByLabel('Split method').selectOption('exact');
+    await sheet.getByLabel('My share').fill('275.50');
+    await sheet.getByText('Shares must add up to the full bill.').waitFor();
+    await sheet.getByLabel('Split Alex', { exact: true }).fill('324.50');
+    assert.match(await sheet.locator('.split-summary').innerText(), /Money to pay\s+₹275\.50/);
     await sheet.getByRole('button', { name: 'Save Split Expense' }).click();
     await sheet.waitFor({ state: 'hidden' });
 
@@ -55,6 +71,12 @@ try {
     await details.getByLabel(/Synthetic Dinner/).fill('250');
     await details.getByLabel('Payment account').selectOption({ label: 'Bank' });
     await details.getByRole('button', { name: 'Confirm repayment' }).click();
+    await details.getByRole('button', { name: 'Make a repayment', exact: true }).click();
+    await details.getByRole('button', { name: 'Fill full amount' }).click();
+    assert.equal(await details.getByLabel(/Synthetic Snacks/).inputValue(), '275.50');
+    await details.getByLabel('Payment account').selectOption({ label: 'Bank' });
+    await details.getByRole('button', { name: 'Confirm repayment' }).click();
+    await details.getByRole('button', { name: /Synthetic Snacks.*Settled/ }).waitFor();
     await details.getByRole('button', { name: /Synthetic Dinner/ }).click();
     details = page.getByRole('dialog');
     await details.getByRole('heading', { name: 'Participants', exact: true }).waitFor();
@@ -76,7 +98,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('Passed mobile and desktop split creation, duplicate prevention, repayment, editing and consolidated history.');
+  console.log('Passed mobile and desktop category and friend selection, equal and custom splits, duplicate prevention, repayments in both directions, editing and consolidated history.');
 } finally {
   await browser?.close();
   await app.close();

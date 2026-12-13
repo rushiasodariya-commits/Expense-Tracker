@@ -149,8 +149,8 @@ export default defineConfig(({ mode, command, isPreview }) => {
         name: 'Expense Tracker',
         short_name: 'Expense Tracker',
         description: 'Offline-first progressive web app expense tracker',
-        theme_color: '#080a09',
-        background_color: '#080a09',
+        theme_color: '#0e1414',
+        background_color: '#0e1414',
         display: 'standalone',
         shortcuts: [
           { name: 'Reports', url: './#/analytics', icons: [{ src: 'pwa-192x192.jpg', sizes: '192x192' }] },
